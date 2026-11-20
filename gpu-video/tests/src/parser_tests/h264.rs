@@ -1,6 +1,8 @@
-use gpu_video::parser::h264::{
-    AvccPrefixLength, InputBytestreamFormatH264, OutputBytestreamFormatH264, ParsedNalu,
-    ParserH264, ParserOptionsH264, nal_types::UnitType,
+use gpu_video::{
+    parameters::{InputBytestreamFormatH264, OutputBytestreamFormatH264},
+    parser::h264::{
+        AvccPrefixLength, ParsedNalu, ParserH264, ParserOptionsH264, nal_types::UnitType,
+    },
 };
 
 use super::{H264_DUMPS, assert_access_units_eq, parse_h264_ffmpeg, parse_h264_gv, read_file};

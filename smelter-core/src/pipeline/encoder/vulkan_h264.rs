@@ -5,14 +5,16 @@ use std::{
 
 use gpu_video::{
     InputFrame, VideoDeviceExt, WgpuTexturesEncoderH264,
-    parameters::{EncoderParametersH264, RateControl, Rational, VideoParameters},
+    parameters::{
+        EncoderParametersH264, OutputBytestreamFormatH264, RateControl, Rational, VideoParameters,
+    },
 };
 use smelter_render::{FrameData, OutputFrameFormat, WgpuCtx};
 use tracing::{error, info};
 
 use crate::{
     pipeline::encoder::utils::{bitrate_from_resolution_framerate, gop_size_from_ms_framerate},
-    pipeline::utils::{annexb_to_avcc, build_avc_decoder_config},
+    pipeline::utils::build_avc_decoder_config_from_params,
     prelude::*,
 };
 
@@ -22,7 +24,6 @@ pub struct VulkanH264Encoder {
     encoder: WgpuTexturesEncoderH264,
     chunk_receiver: mpsc::Receiver<gpu_video::EncodedOutputChunk<Vec<u8>>>,
     wgpu_ctx: Arc<WgpuCtx>,
-    bitstream_format: H264BitstreamFormat,
 }
 
 impl VideoEncoder for VulkanH264Encoder {
@@ -106,6 +107,8 @@ impl VideoEncoder for VulkanH264Encoder {
 
         if options.bitstream_format == H264BitstreamFormat::Avcc {
             encoder_params.output_parameters.inline_stream_params = Some(false);
+            encoder_params.output_parameters.bytestream_format =
+                Some(OutputBytestreamFormatH264::Avcc);
         }
 
         let (chunk_sender, chunk_receiver) = mpsc::channel();
@@ -120,7 +123,9 @@ impl VideoEncoder for VulkanH264Encoder {
         )?;
 
         let extradata = if options.bitstream_format == H264BitstreamFormat::Avcc {
-            build_avc_decoder_config(&[encoder.sps()?, encoder.pps()?].concat())
+            let sps = encoder.sps()?;
+            let pps = encoder.pps()?;
+            build_avc_decoder_config_from_params(&[&sps[2..]], &[&pps[2..]])
         } else {
             None
         };
@@ -130,7 +135,6 @@ impl VideoEncoder for VulkanH264Encoder {
                 encoder,
                 chunk_receiver,
                 wgpu_ctx: ctx.wgpu_ctx.clone(),
-                bitstream_format: options.bitstream_format,
             },
             VideoEncoderConfig {
                 resolution: options.resolution,
@@ -197,19 +201,12 @@ impl VulkanH264Encoder {
     fn collect_chunks(&mut self) -> Vec<EncodedOutputChunk> {
         self.chunk_receiver
             .try_iter()
-            .map(|chunk| {
-                let data = if self.bitstream_format == H264BitstreamFormat::Avcc {
-                    annexb_to_avcc(&chunk.data)
-                } else {
-                    chunk.data.into()
-                };
-                EncodedOutputChunk {
-                    data,
-                    pts: Timestamp::from_micros(chunk.pts.unwrap_or(0) as i64),
-                    dts: None,
-                    is_keyframe: chunk.is_keyframe,
-                    kind: MediaKind::Video(VideoCodec::H264),
-                }
+            .map(|chunk| EncodedOutputChunk {
+                data: chunk.data.into(),
+                pts: Timestamp::from_micros(chunk.pts.unwrap_or(0) as i64),
+                dts: None,
+                is_keyframe: chunk.is_keyframe,
+                kind: MediaKind::Video(VideoCodec::H264),
             })
             .collect()
     }
