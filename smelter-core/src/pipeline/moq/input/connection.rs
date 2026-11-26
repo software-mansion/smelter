@@ -164,7 +164,7 @@ impl BroadcastHandler {
         let sync_stats = InputSyncStatsSender::new(&input_ref, &ctx.stats_sender);
         let input_sync = Arc::new(LiveSync::new(
             LiveSyncOptions {
-                buffering_strategy: BufferingStrategy::Range { min, max, desired },
+                buffering_strategy: BufferingStrategy::HardUpperBound { min, max, desired },
                 stabilization_period: Duration::from_millis(500),
                 stabilization_tolerance: Duration::from_millis(100),
                 max_wait: desired * 2,

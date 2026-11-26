@@ -111,7 +111,7 @@ fn split_shared(
         leader_kind,
         leader_anchor: SlewingAnchor {
             current: shared.anchor.current,
-            target: ctx.strategy.desired_anchor(leader_estimation, ctx.now_pts),
+            target: ctx.strategy.band(leader_estimation, ctx.now_pts).target,
             last_released_pts: None,
         },
         secondary_track_offset,
@@ -124,12 +124,11 @@ fn correct_shared(
     shared_estimation: Option<EdgeEstimate>,
     ctx: &Context,
 ) -> Mode {
-    if let Some(estimation) = shared_estimation
-        && !ctx
-            .strategy
-            .buffer_in_range(&estimation, shared.anchor.current, ctx.now_pts)
-    {
-        shared.anchor.target = ctx.strategy.desired_anchor(&estimation, ctx.now_pts);
+    if let Some(estimation) = shared_estimation {
+        let band = ctx.strategy.band(&estimation, ctx.now_pts);
+        if !band.contains(shared.anchor.current) {
+            shared.anchor.target = band.target;
+        }
     }
     if !ctx.audio_started && !ctx.video_started {
         // We need to do it because current will never converge on target (nothing is actively
@@ -148,11 +147,9 @@ fn correct_independent(
     ctx: &Context,
 ) -> Mode {
     let leader_anchor = &mut independent.leader_anchor;
-    if !ctx
-        .strategy
-        .buffer_in_range(leader_estimation, leader_anchor.current, ctx.now_pts)
-    {
-        leader_anchor.target = ctx.strategy.desired_anchor(leader_estimation, ctx.now_pts);
+    let band = ctx.strategy.band(leader_estimation, ctx.now_pts);
+    if !band.contains(leader_anchor.current) {
+        leader_anchor.target = band.target;
     }
 
     if ctx.tracks_converged() {

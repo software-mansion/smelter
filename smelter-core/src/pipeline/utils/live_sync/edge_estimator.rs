@@ -3,6 +3,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use super::segment_estimator::SegmentEstimator;
+
 use crate::prelude::*;
 
 /// Width of one bucket; the granularity at which old observations expire.
@@ -74,6 +76,8 @@ pub(crate) struct LiveEdgeEstimator {
     /// a stable lower bound (see [`PtsBound::stable`]).
     stabilization_period: Duration,
     observations: Option<Observations>,
+    /// Arrival times only, so it survives [`reset`](Self::reset).
+    segment_estimator: SegmentEstimator,
 }
 
 struct Observations {
@@ -129,22 +133,15 @@ pub(crate) struct EdgeEstimate {
     /// ahead of `upper_bound`. It falls behind when the timeline slipped (pts advancing slower
     /// than real time) and the full window has not forgotten the old fastest delivery yet.
     pub recent_upper_bound_pts: Option<Timestamp>,
+    /// Typical gap between delivery bursts (e.g. the HLS segment interval), see
+    /// [`SegmentEstimator`]; `None` until enough gaps were observed.
+    pub segment: Option<Duration>,
     /// Plain statistics of what was actually delivered; unlike the bounds
     /// they do not extrapolate.
     pub delivery: DeliveryStats,
 }
 
 impl EdgeEstimate {
-    /// Distance between the bounds; how much of a buffer the delivery pattern
-    /// itself (jitter, batch size) takes up. Zero while the lower bound is
-    /// not stable.
-    pub fn spread(&self) -> Timestamp {
-        match self.lower_bound.stable {
-            true => self.upper_bound.pts - self.lower_bound.pts,
-            false => Timestamp::ZERO,
-        }
-    }
-
     /// Whether the tracks are known to be on different timelines.
     pub fn timelines_diverged(audio: Option<&EdgeEstimate>, video: Option<&EdgeEstimate>) -> bool {
         // looser than the converge threshold, so a mode cannot flap between the two
@@ -253,16 +250,19 @@ impl LiveEdgeEstimator {
             tolerance,
             stabilization_period,
             observations: None,
+            segment_estimator: SegmentEstimator::new(sync_point),
         }
     }
 
-    /// Forget every observation, as if newly created.
+    /// Forget the timeline: every pts based observation is dropped, the segment estimate stays.
     pub fn reset(&mut self) {
         self.observations = None;
     }
 
     /// Record a chunk with `pts` that arrived at `now`.
     pub fn observe(&mut self, now: Instant, pts: Timestamp) {
+        self.segment_estimator.observe(now);
+
         let arrival_ns = self.sync_point.timestamp_at(now).as_nanos();
         let offset_ns = arrival_ns.saturating_sub(pts.as_nanos());
         let now_index = self.bucket_index(now);
@@ -326,6 +326,7 @@ impl LiveEdgeEstimator {
             upper_bound,
             lower_bound,
             recent_upper_bound_pts,
+            segment: self.segment_estimator.estimate(),
             delivery: DeliveryStats {
                 last_pts: observations.last_pts,
                 observed_for: now.saturating_duration_since(observations.first_observation),

@@ -38,7 +38,6 @@ const MIN_EVIDENCE: Duration = Duration::from_secs(5);
 /// - Inside a burst there are many gaps, but they are close to zero and add up to little time.
 /// - One-off gaps of irregular size (stalls, a paused source) spread over many classes and win
 ///   only if they take up more time than the regular gap.
-#[allow(dead_code)]
 pub(crate) struct SegmentEstimator {
     /// Instant that time bucket indices count from.
     start: Instant,
@@ -67,20 +66,18 @@ impl GapClass {
     };
 }
 
-#[allow(dead_code)]
 impl SegmentEstimator {
-    pub fn new() -> Self {
+    pub fn new(start: Instant) -> Self {
         Self {
-            start: Instant::now(),
+            start,
             last_observation: None,
             time_buckets: VecDeque::new(),
             totals: [GapClass::EMPTY; GAP_CLASSES],
         }
     }
 
-    /// Record a chunk arriving now.
-    pub fn observe(&mut self) {
-        let now = Instant::now();
+    /// Record a chunk arriving at `now`.
+    pub fn observe(&mut self, now: Instant) {
         let Some(last_observation) = self.last_observation.replace(now) else {
             return;
         };
@@ -143,7 +140,7 @@ mod tests {
 
     /// Estimator holding `count` gaps of each `gap`.
     fn estimator_with_gaps(gaps: &[(Duration, u32)]) -> SegmentEstimator {
-        let mut estimator = SegmentEstimator::new();
+        let mut estimator = SegmentEstimator::new(Instant::now());
         for &(gap, count) in gaps {
             let class = &mut estimator.totals[gap_class(gap)];
             class.sum += gap * count;
@@ -154,7 +151,7 @@ mod tests {
 
     #[test]
     fn none_without_enough_evidence() {
-        assert_eq!(SegmentEstimator::new().estimate(), None);
+        assert_eq!(SegmentEstimator::new(Instant::now()).estimate(), None);
         // a single segment gap
         assert_eq!(
             estimator_with_gaps(&[(Duration::from_secs(4), 1)]).estimate(),
