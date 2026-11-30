@@ -16,9 +16,7 @@ use crate::backends::vulkan::{
     },
     vulkan_decoder::{DecoderTracker, DecoderTrackerWaitState, ImageModifiers, VulkanDecoderError},
     vulkan_device::{DecodingDevice, queues::SubmitSync},
-    wrappers::{
-        DecodeInputBufferPool, OpenCommandBuffer, QueryPool, ResultQueryPool, VideoSession,
-    },
+    wrappers::{OpenCommandBuffer, QueryPool, ResultQueryPool, VideoSession},
 };
 
 mod images;
@@ -32,7 +30,6 @@ pub(super) struct VideoSessionResources<'a> {
     pub(crate) sps: FxHashMap<u8, SeqParameterSet>,
     pub(crate) pps: FxHashMap<(u8, u8), PicParameterSet>,
     pub(crate) decode_query_pool: Option<ResultQueryPool<vk::QueryResultStatusKHR>>,
-    pub(crate) decode_buffer_pool: DecodeInputBufferPool<'a>,
     parameters_scheduled_for_reset: Option<SessionParams<'a>>,
     image_modifiers: ImageModifiers,
 }
@@ -137,9 +134,6 @@ impl<'a> VideoSessionResources<'a> {
             None
         };
 
-        let decode_buffer_pool =
-            DecodeInputBufferPool::new(decoding_device.allocator.clone(), profile_info.clone());
-
         let parameters = SessionParams {
             max_coded_extent,
             max_dpb_slots,
@@ -157,7 +151,6 @@ impl<'a> VideoSessionResources<'a> {
             sps,
             pps: FxHashMap::default(),
             decode_query_pool,
-            decode_buffer_pool,
             parameters_scheduled_for_reset: None,
             image_modifiers,
         })
@@ -254,10 +247,6 @@ impl<'a> VideoSessionResources<'a> {
                 )?),
                 None => None,
             };
-            self.decode_buffer_pool = DecodeInputBufferPool::new(
-                decoding_device.allocator.clone(),
-                params.profile_info.clone(),
-            );
         }
 
         self.video_session = Arc::new(VideoSession::new(
