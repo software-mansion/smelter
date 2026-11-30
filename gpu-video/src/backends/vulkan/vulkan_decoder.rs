@@ -218,15 +218,15 @@ impl<'a> VulkanDecoder<'a> {
                 .min_bitstream_buffer_size_alignment,
         );
 
-        let mut buffer = video_session_resources.decode_buffer_pool.buffer()?;
-        buffer.upload_data(
+        let buffer = Buffer::new_decode_with_data(
+            self.decoding_device.allocator.clone(),
             &decode_information.rbsp_bytes,
             size,
             &video_session_resources.parameters.profile_info,
         )?;
 
         // decode
-        // IDR - remove all reference picures
+        // IDR - remove all reference pictures
         if is_idr {
             video_session_resources
                 .decoding_images
@@ -426,7 +426,7 @@ impl<'a> VulkanDecoder<'a> {
 
         // fill out the final struct and issue the command
         let decode_info = vk::VideoDecodeInfoKHR::default()
-            .src_buffer(*buffer.buffer)
+            .src_buffer(buffer.buffer)
             .src_buffer_offset(0)
             .src_buffer_range(size)
             .dst_picture_resource(*dst_picture_resource_info)
@@ -488,7 +488,7 @@ impl<'a> VulkanDecoder<'a> {
             _dst_image_with_view: video_session_resources
                 .decoding_images
                 .dst_image_with_view(),
-            input_buffer: Some(buffer),
+            _input_buffer: buffer,
         };
 
         Ok(DecodeSubmission {
@@ -973,16 +973,7 @@ pub(crate) struct InFlightDecodeResources {
     _video_session_params: Arc<VideoSessionParameters>,
     _dpb_image_with_view: Arc<ImageWithView>,
     _dst_image_with_view: Option<Arc<ImageWithView>>,
-    input_buffer: Option<DecodeInputBuffer>,
-}
-
-impl Drop for InFlightDecodeResources {
-    fn drop(&mut self) {
-        let Some(input_buffer) = self.input_buffer.take() else {
-            return;
-        };
-        input_buffer.release_to_pool();
-    }
+    _input_buffer: Buffer,
 }
 
 pub(crate) struct DecodeSubmission<'borrow, 'decoder> {

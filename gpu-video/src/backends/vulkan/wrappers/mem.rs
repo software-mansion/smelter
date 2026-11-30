@@ -6,7 +6,6 @@ use vk_mem::Alloc;
 use crate::backends::vulkan::{
     VulkanCommonError, VulkanDeviceInitError,
     codec::h264::parameters::H264DecodeProfileInfo,
-    vulkan_decoder::VulkanDecoderError,
     vulkan_device::EncodingDevice,
     vulkan_encoder::VulkanEncoderError,
     wrappers::{
@@ -86,141 +85,6 @@ impl std::ops::Deref for MemoryAllocation {
 impl Drop for MemoryAllocation {
     fn drop(&mut self) {
         unsafe { self.allocator.free_memory(&mut self.allocation) };
-    }
-}
-
-pub(crate) struct DecodeInputBufferPool<'a> {
-    freelist: Arc<Mutex<Vec<DecodeInputBuffer>>>,
-    allocator: Arc<Allocator>,
-    profile: Arc<H264DecodeProfileInfo<'a>>,
-}
-
-impl<'a> DecodeInputBufferPool<'a> {
-    pub(crate) fn new(allocator: Arc<Allocator>, profile: Arc<H264DecodeProfileInfo<'a>>) -> Self {
-        Self {
-            allocator,
-            freelist: Arc::new(Mutex::new(Vec::new())),
-            profile,
-        }
-    }
-
-    pub(crate) fn buffer(&mut self) -> Result<DecodeInputBuffer, VulkanDecoderError> {
-        if let Some(buffer) = self.freelist.lock().unwrap().pop() {
-            return Ok(buffer);
-        }
-
-        DecodeInputBuffer::new(
-            self.allocator.clone(),
-            &self.profile,
-            Arc::downgrade(&self.freelist),
-        )
-    }
-}
-
-pub(crate) struct DecodeInputBuffer {
-    pub(crate) buffer: Arc<Buffer>,
-    allocator: Arc<Allocator>,
-    pool_freelist: Weak<Mutex<Vec<DecodeInputBuffer>>>,
-}
-
-impl DecodeInputBuffer {
-    pub(crate) fn new(
-        allocator: Arc<Allocator>,
-        profile: &H264DecodeProfileInfo,
-        pool_freelist: Weak<Mutex<Vec<DecodeInputBuffer>>>,
-    ) -> Result<Self, VulkanDecoderError> {
-        const INITIAL_SIZE: u64 = 1024 * 1024; // 1MiB
-        let buffer = Buffer::new_decode(allocator.clone(), INITIAL_SIZE, profile)?;
-
-        Ok(Self {
-            buffer: buffer.into(),
-            allocator,
-            pool_freelist,
-        })
-    }
-
-    /// size must be passed in here for alignment reasons
-    pub(crate) fn upload_data(
-        &mut self,
-        data: &[u8],
-        size: u64,
-        profile: &H264DecodeProfileInfo,
-    ) -> Result<(), VulkanDecoderError> {
-        debug_assert!(data.len() as u64 <= size);
-
-        let reusable = self.buffer.size < size && Arc::get_mut(&mut self.buffer).is_some();
-
-        if !reusable {
-            let new_capacity = size.max(2 * self.buffer.size);
-            self.buffer = Buffer::new_decode(self.allocator.clone(), new_capacity, profile)?.into();
-        }
-
-        unsafe {
-            let buffer = Arc::get_mut(&mut self.buffer).unwrap();
-            let mem = self.allocator.map_memory(&mut buffer.allocation)?;
-            let slice = std::slice::from_raw_parts_mut(mem.cast(), data.len());
-            slice.copy_from_slice(data);
-            self.allocator.unmap_memory(&mut buffer.allocation);
-        }
-
-        // TODO: remove the pools for buffers
-
-        Ok(())
-    }
-
-    pub(crate) fn release_to_pool(self) {
-        if let Some(pool_freelist) = self.pool_freelist.upgrade() {
-            pool_freelist.lock().unwrap().push(self);
-        }
-    }
-}
-
-pub(crate) struct EncodeOutputBufferPool<'a> {
-    freelist: Arc<Mutex<Vec<EncodeOutputBuffer>>>,
-    allocator: Arc<Allocator>,
-    profile: Arc<ProfileInfo<'a>>,
-    buffer_len: u64,
-}
-
-impl<'a> EncodeOutputBufferPool<'a> {
-    pub(crate) fn new(
-        allocator: Arc<Allocator>,
-        profile: Arc<ProfileInfo<'a>>,
-        buffer_len: u64,
-    ) -> Self {
-        Self {
-            allocator,
-            freelist: Arc::new(Mutex::new(Vec::new())),
-            profile,
-            buffer_len,
-        }
-    }
-
-    pub(crate) fn buffer(&mut self) -> Result<EncodeOutputBuffer, VulkanEncoderError> {
-        if let Some(buffer) = self.freelist.lock().unwrap().pop() {
-            return Ok(buffer);
-        }
-
-        let buffer = Buffer::new_encode(self.allocator.clone(), self.buffer_len, &self.profile)?;
-
-        Ok(EncodeOutputBuffer {
-            buffer,
-            pool_freelist: Arc::downgrade(&self.freelist),
-        })
-    }
-}
-
-pub(crate) struct EncodeOutputBuffer {
-    // TODO: this buffer should grow when necessary
-    pub(crate) buffer: Buffer,
-    pool_freelist: Weak<Mutex<Vec<EncodeOutputBuffer>>>,
-}
-
-impl EncodeOutputBuffer {
-    pub(crate) fn release_to_pool(self) {
-        if let Some(pool_freelist) = self.pool_freelist.upgrade() {
-            pool_freelist.lock().unwrap().push(self);
-        }
     }
 }
 
@@ -415,6 +279,17 @@ impl Buffer {
             .push_next(&mut profile_list_info);
 
         Self::new(allocator, buffer_create_info, TransferDirection::MemToGpu)
+    }
+
+    pub(crate) fn new_decode_with_data(
+        allocator: Arc<Allocator>,
+        data: &[u8],
+        size: u64,
+        profile: &H264DecodeProfileInfo,
+    ) -> Result<Self, VulkanCommonError> {
+        let mut result = Self::new_decode(allocator, size, profile)?;
+        result.copy_data_into(data)?;
+        Ok(result)
     }
 
     pub(crate) fn new_encode(

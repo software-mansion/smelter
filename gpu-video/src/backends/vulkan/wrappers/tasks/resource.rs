@@ -6,8 +6,8 @@ use std::{
 use ash::vk;
 
 use crate::backends::vulkan::wrappers::{
-    Buffer, CodingImageBundle, DecodeInputBuffer, DecodedPicturesBuffer, EncodeInputImage,
-    EncodeOutputBuffer, Image, ImageView, ResultQuery, ResultQueryData, VideoSession,
+    Buffer, CodingImageBundle, DecodedPicturesBuffer, EncodeInputImage, Image, ImageView,
+    ResultQuery, ResultQueryData, VideoSession,
 };
 
 use super::{Sharing, TaskError, TaskId, Timeline};
@@ -141,14 +141,23 @@ impl Buffer {
         }
     }
 
-    pub(crate) fn range(self: &Arc<Self>, offset: u64, size: u64) -> Result<BufferRange, TaskError> {
+    pub(crate) fn range(
+        self: &Arc<Self>,
+        offset: u64,
+        size: u64,
+    ) -> Result<BufferRange, TaskError> {
         if offset + size > self.size {
-            return Err(TaskError::BufferRangeOutOfBounds { offset, range_size: size, buffer_size: self.size });
+            return Err(TaskError::BufferRangeOutOfBounds {
+                offset,
+                range_size: size,
+                buffer_size: self.size,
+            });
         }
 
         Ok(BufferRange {
             buffer: self.clone(),
-            size, offset,
+            size,
+            offset,
             owner: None,
         })
     }
