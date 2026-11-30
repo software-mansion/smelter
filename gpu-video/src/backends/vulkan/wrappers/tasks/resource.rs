@@ -342,30 +342,51 @@ impl ResourceState {
 
 impl VideoSession {
     pub(crate) fn is_poisoned(&self) -> bool {
-        todo!()
+        self.poisoned.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub(crate) fn poison(&self) {
-        todo!()
+        self.poisoned
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub(crate) fn family_index(&self) -> u32 {
-        todo!()
+        self.queue_family_index
     }
 
     pub(crate) fn state(&self) -> &ResourceState {
-        todo!()
+        &self.state
     }
 
     pub(super) fn clear_poison(&self) {
-        todo!()
+        self.poisoned
+            .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub(super) fn claim_for_task(&self, task: TaskId) -> Result<(), TaskError> {
-        todo!()
+        let mut guard = self
+            .claimed_by
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        match *guard {
+            Some(claimed_by) if claimed_by == task => Ok(()),
+            Some(_) => Err(TaskError::SessionInOpenTask),
+            None => {
+                *guard = Some(task);
+                Ok(())
+            }
+        }
     }
 
     pub(super) fn release_from_task(&self, task: TaskId) {
-        todo!()
+        let mut guard = self
+            .claimed_by
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        if Some(task) == *guard {
+            *guard = None;
+        }
     }
 }

@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
 use ash::vk;
 
@@ -7,12 +7,15 @@ use crate::{
         VulkanCommonError,
         codec::Codec,
         vulkan_device::{VulkanDevice, queues::VideoQueues},
-        wrappers::{ImageLayoutTracker, OpenCommandBuffer},
+        wrappers::{
+            ImageLayoutTracker, OpenCommandBuffer,
+            tasks::{ResourceState, Sharing, TaskId},
+        },
     },
     parser::reference_manager::{PictureInfo, ReferencePictureInfo},
 };
 
-use super::{Device, Image, ImageView, MemoryAllocation, VideoQueueExt};
+use super::{Device, Image, ImageView, MemoryAllocation, VideoQueueExt, tasks::ResourceUsage};
 
 pub(crate) struct VideoSessionParameters {
     pub(crate) parameters: vk::VideoSessionParametersKHR,
@@ -107,6 +110,10 @@ pub(crate) struct VideoSession {
     pub(crate) _allocations: Vec<MemoryAllocation>,
     pub(crate) max_coded_extent: vk::Extent2D,
     pub(crate) max_dpb_slots: u32,
+    pub(super) state: ResourceState,
+    pub(super) poisoned: AtomicBool,
+    pub(super) claimed_by: Mutex<Option<TaskId>>,
+    pub(super) queue_family_index: u32,
 }
 
 impl VideoSession {
@@ -193,6 +200,10 @@ impl VideoSession {
             device: vulkan_ctx.device.clone(),
             max_coded_extent,
             max_dpb_slots,
+            state: ResourceState::new(Sharing::new_exclusive(), ResourceUsage::Session, 1),
+            poisoned: true.into(),
+            claimed_by: None.into(),
+            queue_family_index: session_create_info.queue_family_index,
         })
     }
 }

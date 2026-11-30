@@ -41,11 +41,13 @@ impl Queue {
     }
 
     pub(crate) fn supports_result_status_queries(&self) -> bool {
-        todo!()
+        self.query_result_status_properties
+            .query_result_status_support
+            == vk::TRUE
     }
 
     pub(super) fn lock(&self) -> MutexGuard<'_, vk::Queue> {
-        todo!()
+        self.raw.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -147,7 +149,11 @@ pub(crate) struct WgpuBinding {
 #[cfg(feature = "wgpu")]
 impl WgpuBinding {
     pub(crate) fn check_same_device(&self, device: &wgpu::Device) -> Result<(), TaskError> {
-        todo!()
+        if self.device == *device {
+            Ok(())
+        } else {
+            Err(TaskError::WrongWgpuDevice)
+        }
     }
 }
 
