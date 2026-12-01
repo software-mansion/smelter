@@ -25,7 +25,10 @@ pub(super) fn correct_mode_decision<B: LiveSyncBuffer>(
             };
             split_shared(mode, audio, video, &ctx)
         }
-        Mode::Shared(mode) => correct_shared(mode, state.shared_estimator.estimate(now), &ctx),
+        Mode::Shared(mode) => {
+            let estimation = EdgeEstimate::shared(ctx.audio_estimation, ctx.video_estimation);
+            correct_shared(mode, estimation, &ctx)
+        }
         Mode::Independent(mode) => {
             let leader_estimation = match mode.leader_kind {
                 TrackKind::Audio => ctx.audio_estimation,
@@ -90,7 +93,7 @@ fn split_shared(
     video: &EdgeEstimate,
     ctx: &Context,
 ) -> Mode {
-    // tracks diverged, so shared estimator might be polluted, so use estimator from the new
+    // tracks diverged, so the shared estimate might be polluted, so use estimator from the new
     // leader
     let (leader_kind, leader_estimation) = match ctx.audio_started {
         true => (TrackKind::Audio, audio),

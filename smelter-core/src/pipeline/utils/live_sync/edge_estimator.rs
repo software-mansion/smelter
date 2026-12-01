@@ -1,4 +1,5 @@
 use std::{
+    cmp::Ordering,
     collections::VecDeque,
     time::{Duration, Instant},
 };
@@ -142,6 +143,53 @@ pub(crate) struct EdgeEstimate {
 }
 
 impl EdgeEstimate {
+    /// Estimate over the chunks of both tracks: the freshest upper bound and the slowest lower
+    /// bound. `None` only when neither track has an estimate.
+    pub fn shared(audio: Option<EdgeEstimate>, video: Option<EdgeEstimate>) -> Option<Self> {
+        let (audio, video) = match (audio, video) {
+            (Some(audio), Some(video)) => (audio, video),
+            (audio, video) => return audio.or(video),
+        };
+        let upper_bound = match audio.upper_bound.pts.cmp(&video.upper_bound.pts) {
+            Ordering::Greater => audio.upper_bound,
+            Ordering::Less => video.upper_bound,
+            Ordering::Equal => PtsBound {
+                pts: audio.upper_bound.pts,
+                stable: audio.upper_bound.stable && video.upper_bound.stable,
+            },
+        };
+        // An unstable lower bound sits at the upper bound, so the minimum takes the slowest
+        // content either track can vouch for.
+        let lower_bound = PtsBound {
+            pts: Timestamp::min(audio.lower_bound.pts, video.lower_bound.pts),
+            stable: audio.lower_bound.stable || video.lower_bound.stable,
+        };
+        Some(EdgeEstimate {
+            upper_bound,
+            lower_bound,
+            recent_upper_bound_pts: Option::max(
+                audio.recent_upper_bound_pts,
+                video.recent_upper_bound_pts,
+            ),
+            segment: Option::max(audio.segment, video.segment),
+            delivery: DeliveryStats {
+                last_pts: Timestamp::max(audio.delivery.last_pts, video.delivery.last_pts),
+                observed_for: Duration::max(
+                    audio.delivery.observed_for,
+                    video.delivery.observed_for,
+                ),
+                max_arrival_gap: Duration::max(
+                    audio.delivery.max_arrival_gap,
+                    video.delivery.max_arrival_gap,
+                ),
+                since_last_arrival: Duration::min(
+                    audio.delivery.since_last_arrival,
+                    video.delivery.since_last_arrival,
+                ),
+            },
+        })
+    }
+
     /// Whether the tracks are known to be on different timelines.
     pub fn timelines_diverged(audio: Option<&EdgeEstimate>, video: Option<&EdgeEstimate>) -> bool {
         // looser than the converge threshold, so a mode cannot flap between the two

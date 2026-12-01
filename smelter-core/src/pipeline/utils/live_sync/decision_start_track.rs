@@ -18,7 +18,7 @@ pub(super) fn start_track_decision<B: LiveSyncBuffer>(
         return None;
     }
     let track_estimation = state.track(kind)?.estimator.estimate(now)?;
-    let shared_estimation = state.shared_estimator.estimate(now)?;
+    let shared_estimation = state.shared_estimate(now)?;
 
     // The shared estimate mixes both tracks, so once the timelines are known to be unrelated
     // the leader's own edge is the one to wait for.
@@ -148,7 +148,7 @@ pub(super) fn start_track_decision<B: LiveSyncBuffer>(
             IndependentMode {
                 leader_kind: TrackKind::Audio,
                 leader_anchor: match mode {
-                    // when video was starting it might have already polluted shared estimator
+                    // when video was starting it might have already polluted the shared estimate
                     // (and so the shared target), so recalculating target from track estimator
                     Mode::Shared(shared) => SlewingAnchor {
                         target: strategy.band(&audio_estimation, now_pts).target,

@@ -16,7 +16,8 @@
 //! one track's encode latency.
 //!
 //! Shared timeline:
-//! - Both tracks apply one anchor, sized from an estimate over all chunks.
+//! - Both tracks apply one anchor, sized from the estimates of both tracks merged: the freshest
+//!   upper bound and the slowest lower bound.
 //! - Chunks are released in a common pts order, so a slew moves both tracks the same way.
 //!
 //! Unrelated timelines:
