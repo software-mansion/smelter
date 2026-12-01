@@ -155,8 +155,11 @@ impl DecodeInputBuffer {
 
         unsafe {
             let mem = self.allocator.map_memory(&mut self.buffer.allocation)?;
-            let slice = std::slice::from_raw_parts_mut(mem.cast(), data.len());
-            slice.copy_from_slice(data);
+            let slice = std::slice::from_raw_parts_mut(mem, size as usize);
+            slice[..data.len()].copy_from_slice(data);
+            // The whole range is decoded as bitstream, so stale bytes after the slices must not
+            // be left there: NVIDIA Blackwell GPUs drop pictures whose last slice they corrupt.
+            slice[data.len()..].fill(0);
             self.allocator.unmap_memory(&mut self.buffer.allocation);
         }
 
