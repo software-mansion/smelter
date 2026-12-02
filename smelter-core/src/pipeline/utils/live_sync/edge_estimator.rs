@@ -32,9 +32,6 @@ const RECENT_LOOKBACK: Duration = Duration::from_secs(2);
 /// burst in view.
 const RECENT_LOOKBACK_SEGMENTS: u32 = 2;
 
-/// Look-back of the arrival gap maximum reported in [`DeliveryStats::max_arrival_gap`].
-const GAP_LOOKBACK: Duration = Duration::from_secs(60);
-
 /// Continuously estimates the live edge of a stream by observing chunk
 /// arrival times.
 ///
@@ -176,10 +173,6 @@ impl EdgeEstimate {
                     audio.delivery.observed_for,
                     video.delivery.observed_for,
                 ),
-                max_arrival_gap: Duration::max(
-                    audio.delivery.max_arrival_gap,
-                    video.delivery.max_arrival_gap,
-                ),
                 since_last_arrival: Duration::min(
                     audio.delivery.since_last_arrival,
                     video.delivery.since_last_arrival,
@@ -278,11 +271,6 @@ pub(crate) struct DeliveryStats {
     pub last_pts: Timestamp,
     /// Time since the first observed chunk.
     pub observed_for: Duration,
-    /// Largest recent gap between consecutive chunk arrivals (including the
-    /// one in progress). Close to zero for continuous delivery; approximates
-    /// the segment interval for batched delivery like HLS.
-    #[allow(dead_code)]
-    pub max_arrival_gap: Duration,
     /// Time since the newest observed arrival; the arrival gap currently in
     /// progress.
     #[allow(dead_code)]
@@ -327,7 +315,6 @@ impl LiveEdgeEstimator {
                     index: now_index,
                     min_offset_ns: offset_ns,
                     max_offset_ns: None,
-                    max_gap: Duration::ZERO,
                 }]),
                 min_offset_stability: Stability::new(now, offset_ns),
             });
@@ -381,7 +368,6 @@ impl LiveEdgeEstimator {
             delivery: DeliveryStats {
                 last_pts: observations.last_pts,
                 observed_for: now.saturating_duration_since(observations.first_observation),
-                max_arrival_gap: observations.max_arrival_gap(now, now_index),
                 since_last_arrival: now.saturating_duration_since(observations.last_observation),
             },
         })
@@ -437,9 +423,6 @@ struct Bucket {
     /// Maximum over the chunks observed while the upper bound was already
     /// stable (see [`PtsBound::stable`]); `None` if there were none.
     max_offset_ns: Option<i64>,
-    /// Largest gap between consecutive arrivals, attributed to the bucket
-    /// where the gap ended.
-    max_gap: Duration,
 }
 
 impl Observations {
@@ -459,7 +442,6 @@ impl Observations {
         pts: Timestamp,
         upper_stable: bool,
     ) {
-        let gap = now.saturating_duration_since(self.last_observation);
         self.last_observation = now;
         self.last_pts = Timestamp::max(self.last_pts, pts);
 
@@ -468,13 +450,11 @@ impl Observations {
             Some(bucket) if bucket.index == now_index => {
                 bucket.min_offset_ns = i64::min(bucket.min_offset_ns, offset_ns);
                 bucket.max_offset_ns = Option::max(bucket.max_offset_ns, max_offset_ns);
-                bucket.max_gap = Duration::max(bucket.max_gap, gap);
             }
             _ => self.buckets.push_back(Bucket {
                 index: now_index,
                 min_offset_ns: offset_ns,
                 max_offset_ns,
-                max_gap: gap,
             }),
         }
         let oldest_retained = now_index.saturating_sub(buckets_in(MAX_LOOKBACK) - 1);
@@ -486,20 +466,6 @@ impl Observations {
         {
             self.buckets.pop_front();
         }
-    }
-
-    /// Largest recent gap between consecutive arrivals, including the one in
-    /// progress at `now`.
-    fn max_arrival_gap(&self, now: Instant, now_index: u64) -> Duration {
-        let oldest_valid = now_index.saturating_sub(buckets_in(GAP_LOOKBACK) - 1);
-        // seeded with the gap in progress: an ongoing stall has no bucket yet
-        let mut max_gap = now.saturating_duration_since(self.last_observation);
-        for bucket in &self.buckets {
-            if bucket.index >= oldest_valid {
-                max_gap = Duration::max(max_gap, bucket.max_gap);
-            }
-        }
-        max_gap
     }
 
     /// Offset extremes `(min, max)` over the window; the look-back scales

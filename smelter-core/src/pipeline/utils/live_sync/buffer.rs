@@ -267,7 +267,6 @@ mod tests {
             delivery: DeliveryStats {
                 last_pts: NOW,
                 observed_for: Duration::from_secs(60),
-                max_arrival_gap: Duration::from_millis(20),
                 since_last_arrival: Duration::ZERO,
             },
         }
