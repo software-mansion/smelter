@@ -103,22 +103,24 @@ impl BufferingStrategy {
             true => lower_bound.pts,
             false => upper_bound.pts,
         };
-        let slowest_at_min = Timestamp::offset(slowest_pts, now_pts + min);
-        let freshest_at_max = Timestamp::offset(upper_bound.pts, now_pts + max);
-        let freshest_at_desired = Timestamp::offset(upper_bound.pts, now_pts + desired);
+        // bigger anchor/offset also represent bigger buffer or mapped pts, so you can think
+        // about clamping anchor/offset as clamping output pts or buffer ranges
+        let map_pessimistic_to_min = Timestamp::offset(slowest_pts, now_pts + min);
+        let map_optimistic_to_max = Timestamp::offset(upper_bound.pts, now_pts + max);
+        let map_optimistic_to_desired = Timestamp::offset(upper_bound.pts, now_pts + desired);
 
         let (lower, upper, target) = match strategy {
             BufferingStrategy::PriorityLowerBound { .. } => (
-                slowest_at_min,
-                TimestampOffset::max(freshest_at_max, slowest_at_min),
-                TimestampOffset::max(freshest_at_desired, slowest_at_min),
+                map_pessimistic_to_min,
+                TimestampOffset::max(map_optimistic_to_max, map_pessimistic_to_min),
+                TimestampOffset::max(map_optimistic_to_desired, map_pessimistic_to_min),
             ),
             BufferingStrategy::PriorityUpperBound { .. } => (
-                TimestampOffset::min(slowest_at_min, freshest_at_max),
-                freshest_at_max,
+                TimestampOffset::min(map_pessimistic_to_min, map_optimistic_to_max),
+                map_optimistic_to_max,
                 TimestampOffset::min(
-                    TimestampOffset::max(freshest_at_desired, slowest_at_min),
-                    freshest_at_max,
+                    TimestampOffset::max(map_optimistic_to_desired, map_pessimistic_to_min),
+                    map_optimistic_to_max,
                 ),
             ),
         };
