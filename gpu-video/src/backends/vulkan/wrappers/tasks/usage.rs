@@ -30,7 +30,7 @@ impl Use {
         }
     }
 
-    pub(crate) const fn access(self, write: bool) -> vk::AccessFlags2 {
+    pub(crate) const fn access_flags(self, write: bool) -> vk::AccessFlags2 {
         match (self, write) {
             (Use::DecodeSrc | Use::DecodeDpb, false) => vk::AccessFlags2::VIDEO_DECODE_READ_KHR,
             (Use::DecodeDpb | Use::DecodeDpbOutput | Use::DecodeDst, true) => {
@@ -84,7 +84,7 @@ impl Use {
         }
     }
 
-    pub(crate) const fn required_queue_flags(self) -> vk::QueueFlags {
+    pub(crate) const fn accepted_queue_flags(self) -> vk::QueueFlags {
         match self {
             Use::DecodeSrc | Use::DecodeDpb | Use::DecodeDpbOutput | Use::DecodeDst => {
                 vk::QueueFlags::VIDEO_DECODE_KHR

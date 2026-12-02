@@ -11,17 +11,17 @@ use super::{ExecError, ResourceUsage, Role, Sharing, Use};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum TaskError {
-    #[error("{usage:?} needs one of {needed:?}, the {role:?} family reports {has:?}")]
+    #[error("{usage:?} needs one of {accepted:?}, the {role:?} family reports {has:?}")]
     StageNotSupportedOnQueue {
         usage: Use,
         role: Role,
-        needed: vk::QueueFlags,
+        accepted: vk::QueueFlags,
         has: vk::QueueFlags,
     },
-    #[error("{usage:?} requires usage {required:?}, the resource has {has:?}")]
+    #[error("{usage:?} requires usage {needed:?}, the resource has {has:?}")]
     UsageMissing {
         usage: Use,
-        required: ResourceUsage,
+        needed: ResourceUsage,
         has: ResourceUsage,
     },
     #[error("{usage:?} cannot be used as a {direction}")]
@@ -65,6 +65,8 @@ pub(crate) enum TaskError {
     SessionFamilyMismatch { session: u32, step: u32 },
     #[error("the session is declared by another open task")]
     SessionInOpenTask,
+    #[error("a session was already set on this step")]
+    SessionAlreadySet,
     #[error("a fresh or poisoned session needs BeginCoding::reset")]
     SessionNotReset,
     #[error("the session token belongs to another step")]
@@ -91,6 +93,8 @@ pub(crate) enum TaskError {
     NoQueueForRole(Role),
     #[error("this encoder has no transfer binding; it cannot upload bytes")]
     NoTransferBinding,
+    #[error("a query was already set on this step")]
+    QueryAlreadySet,
 
     #[error("step {0} was never finished")]
     UnfinishedStep(&'static str),
