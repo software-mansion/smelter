@@ -3353,7 +3353,7 @@
               },
               {
                 "$ref": "#/components/schemas/InputBuffer",
-                "description": "Input buffer configuration.\n\nDefaults: `desired_ms=2000`, `min_ms=1000`, `max_ms=5000`."
+                "description": "Input buffer configuration.\n\nDefaults: `desired_ms=2000`, `min_ms=1000`, `max_ms=4000`."
               }
             ]
           }

@@ -267,7 +267,7 @@ export type RegisterMoqClientInput = {
   /**
    * Input buffer configuration.
    *
-   * Defaults: `desiredMs=2000`, `minMs=1000`, `maxMs=5000`.
+   * Defaults: `desiredMs=2000`, `minMs=1000`, `maxMs=4000`.
    */
   buffer?: InputBuffer | null;
 };

@@ -151,10 +151,14 @@ impl LiveSyncBuffer for MoqJitterBuffer {
     }
 }
 
-/// Resolves the buffer options into concrete `(min, desired, max)` values.
+/// Resolves the buffer options into concrete `(min, desired, soft_max, hard_max)` values.
+///
+/// The provided `max` is the soft one: above it the buffer converges back on `desired`. The hard
+/// one leaves more headroom above it for content that needs `min`: the same distance again plus
+/// a second, so stretching up to it is more aggressive than squashing back from above `max`.
 pub(super) fn resolve_buffer_options(
     options: LiveInputBufferOptions,
-) -> (Duration, Duration, Duration) {
+) -> (Duration, Duration, Duration, Duration) {
     // minimal delta between bounds
     const D: Duration = Duration::from_millis(100);
     const DEFAULT: Duration = Duration::from_secs(2);
@@ -175,14 +179,11 @@ pub(super) fn resolve_buffer_options(
             (None, None) => DEFAULT,
         },
     };
-    // default spread adds a chunk size to the upper limit; provided values are
-    // respected, with small guardrail margins to stop oscillation
-    let max = Duration::max(
-        options.max.unwrap_or(Duration::from_secs(1) + desired * 2),
-        desired + D,
-    );
+    // provided values are respected, with small guardrail margins to stop oscillation
+    let max = Duration::max(options.max.unwrap_or(desired * 2), desired + D);
     let min = Duration::clamp(options.min.unwrap_or(desired / 2), D, desired - D);
-    (min, desired, max)
+    let hard_max = max + (max - desired) + Duration::from_secs(1);
+    (min, desired, max, hard_max)
 }
 
 #[cfg(test)]
@@ -197,7 +198,7 @@ mod tests {
         min: Option<u64>,
         desired: Option<u64>,
         max: Option<u64>,
-    ) -> (Duration, Duration, Duration) {
+    ) -> (Duration, Duration, Duration, Duration) {
         resolve_buffer_options(LiveInputBufferOptions {
             desired: desired.map(ms),
             min: min.map(ms),
@@ -207,16 +208,22 @@ mod tests {
 
     #[test]
     fn defaults() {
-        assert_eq!(resolve(None, None, None), (ms(1000), ms(2000), ms(5000)));
+        assert_eq!(
+            resolve(None, None, None),
+            (ms(1000), ms(2000), ms(4000), ms(7000))
+        );
     }
 
     #[test]
     fn desired_only() {
         assert_eq!(
             resolve(None, Some(4000), None),
-            (ms(2000), ms(4000), ms(9000))
+            (ms(2000), ms(4000), ms(8000), ms(13000))
         );
-        assert_eq!(resolve(None, Some(500), None), (ms(250), ms(500), ms(2000)));
+        assert_eq!(
+            resolve(None, Some(500), None),
+            (ms(250), ms(500), ms(1000), ms(2500))
+        );
     }
 
     #[test]
@@ -224,11 +231,11 @@ mod tests {
         // desired follows a larger min
         assert_eq!(
             resolve(Some(5000), None, None),
-            (ms(5000), ms(5100), ms(11200))
+            (ms(5000), ms(5100), ms(10200), ms(16300))
         );
         assert_eq!(
             resolve(Some(500), None, None),
-            (ms(500), ms(2000), ms(5000))
+            (ms(500), ms(2000), ms(4000), ms(7000))
         );
     }
 
@@ -237,11 +244,11 @@ mod tests {
         // desired follows a smaller max
         assert_eq!(
             resolve(None, None, Some(1000)),
-            (ms(450), ms(900), ms(1000))
+            (ms(450), ms(900), ms(1000), ms(2100))
         );
         assert_eq!(
             resolve(None, None, Some(20000)),
-            (ms(1000), ms(2000), ms(20000))
+            (ms(1000), ms(2000), ms(20000), ms(39000))
         );
     }
 
@@ -249,11 +256,11 @@ mod tests {
     fn min_and_max() {
         assert_eq!(
             resolve(Some(1000), None, Some(3000)),
-            (ms(1000), ms(2000), ms(3000))
+            (ms(1000), ms(2000), ms(3000), ms(5000))
         );
         assert_eq!(
             resolve(Some(4000), None, Some(20000)),
-            (ms(4000), ms(12000), ms(20000))
+            (ms(4000), ms(12000), ms(20000), ms(29000))
         );
     }
 
@@ -261,12 +268,12 @@ mod tests {
     fn all_provided() {
         assert_eq!(
             resolve(Some(1000), Some(4000), Some(20000)),
-            (ms(1000), ms(4000), ms(20000))
+            (ms(1000), ms(4000), ms(20000), ms(37000))
         );
         // a tight band is respected as provided
         assert_eq!(
             resolve(Some(3500), Some(4000), Some(4500)),
-            (ms(3500), ms(4000), ms(4500))
+            (ms(3500), ms(4000), ms(4500), ms(6000))
         );
     }
 
@@ -275,21 +282,21 @@ mod tests {
         // min == desired == max keeps only the 100ms guardrail margins
         assert_eq!(
             resolve(Some(2000), Some(2000), Some(2000)),
-            (ms(1900), ms(2000), ms(2100))
+            (ms(1900), ms(2000), ms(2100), ms(3200))
         );
         assert_eq!(
             resolve(Some(500), Some(500), Some(500)),
-            (ms(400), ms(500), ms(600))
+            (ms(400), ms(500), ms(600), ms(1700))
         );
         // min == max without desired
         assert_eq!(
             resolve(Some(3000), None, Some(3000)),
-            (ms(2900), ms(3000), ms(3100))
+            (ms(2900), ms(3000), ms(3100), ms(4200))
         );
         // band narrower than the 100ms margin
         assert_eq!(
             resolve(Some(550), Some(600), Some(700)),
-            (ms(500), ms(600), ms(700))
+            (ms(500), ms(600), ms(700), ms(1800))
         );
     }
 
@@ -299,13 +306,19 @@ mod tests {
         // the API validation of >= 500ms)
         assert_eq!(
             resolve(Some(0), Some(2), Some(4)),
-            (ms(100), ms(200), ms(300))
+            (ms(100), ms(200), ms(300), ms(1400))
         );
-        assert_eq!(resolve(None, Some(100), None), (ms(100), ms(200), ms(1400)));
+        assert_eq!(
+            resolve(None, Some(100), None),
+            (ms(100), ms(200), ms(400), ms(1600))
+        );
         assert_eq!(
             resolve(Some(50), Some(4000), None),
-            (ms(100), ms(4000), ms(9000))
+            (ms(100), ms(4000), ms(8000), ms(13000))
         );
-        assert_eq!(resolve(None, None, Some(100)), (ms(100), ms(200), ms(300)));
+        assert_eq!(
+            resolve(None, None, Some(100)),
+            (ms(100), ms(200), ms(300), ms(1400))
+        );
     }
 }

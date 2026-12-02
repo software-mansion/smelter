@@ -88,7 +88,11 @@ impl SegmentEstimator {
 
         let index =
             (now.saturating_duration_since(self.start).as_nanos() / TIME_BUCKET.as_nanos()) as u64;
-        if self.time_buckets.back().is_none_or(|bucket| bucket.index != index) {
+        if self
+            .time_buckets
+            .back()
+            .is_none_or(|bucket| bucket.index != index)
+        {
             self.time_buckets.push_back(TimeBucket {
                 index,
                 classes: [GapClass::EMPTY; GAP_CLASSES],
@@ -105,7 +109,10 @@ impl SegmentEstimator {
 
         let bucket = self.time_buckets.back_mut().expect("never empty");
         let class_index = gap_class(gap);
-        for class in [&mut bucket.classes[class_index], &mut self.totals[class_index]] {
+        for class in [
+            &mut bucket.classes[class_index],
+            &mut self.totals[class_index],
+        ] {
             class.sum += gap;
             class.count += 1;
         }

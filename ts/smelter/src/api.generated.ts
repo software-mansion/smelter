@@ -119,7 +119,7 @@ export type RegisterInput =
       /**
        * Input buffer configuration.
        *
-       * Defaults: `desired_ms=2000`, `min_ms=1000`, `max_ms=5000`.
+       * Defaults: `desired_ms=2000`, `min_ms=1000`, `max_ms=4000`.
        */
       buffer?: InputBuffer | null;
     }
