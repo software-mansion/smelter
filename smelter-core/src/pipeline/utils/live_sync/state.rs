@@ -339,8 +339,7 @@ impl<B: LiveSyncBuffer> SharedState<B> {
         // something right away.
         let is_last_video_frame =
             kind == TrackKind::Video && track.buffer.peek_next_pts().is_none();
-        let decode_only = !is_last_video_frame
-            && anchor.to_output_pts(chunk.pts()) <= now_pts + MIN_QUEUE_HEADROOM;
+        let decode_only = !is_last_video_frame && anchor.to_output_pts(chunk.pts()) <= now_pts;
         if decode_only {
             chunk.mark_decode_only();
         }
