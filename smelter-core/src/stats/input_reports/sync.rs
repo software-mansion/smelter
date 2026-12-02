@@ -76,6 +76,11 @@ pub struct LiveSyncTrackStatsReport {
     /// faster delivery. `None` before the track starts or when nothing arrived within the window.
     pub live_edge_recent_upper_bound_distance_seconds: Option<f64>,
 
+    /// Estimated time between delivery bursts, e.g. the HLS segment duration. The buffer is grown
+    /// to cover it. Close to zero for continuous delivery. `None` until enough deliveries were
+    /// observed.
+    pub segment_duration_seconds: Option<f64>,
+
     /// Content currently held back by the sync.
     pub buffer: LiveSyncBufferStatsReport,
 

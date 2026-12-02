@@ -1759,6 +1759,10 @@ export type InputSyncTrackStatsReport =
        */
       live_edge_recent_upper_bound_distance_seconds?: number | null;
       /**
+       * Estimated time between delivery bursts, e.g. the HLS segment duration. The buffer is grown to cover it. Close to zero for continuous delivery. `None` until enough deliveries were observed.
+       */
+      segment_duration_seconds?: number | null;
+      /**
        * Content currently held back by the sync.
        */
       buffer: LiveSyncBufferStatsReport;

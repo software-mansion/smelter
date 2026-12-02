@@ -86,11 +86,13 @@ impl LiveSyncTrackStats {
     /// Throttled to [`SNAPSHOT_INTERVAL`]. `anchors` is `(current, target)` of the anchor the
     /// track applies and `estimate` the live edge estimate its mode reads for it (shared in
     /// `Mode::Shared`, the track's own in `Mode::Independent`), both `None` before it started.
+    /// `segment` is the track's own segment estimate.
     pub fn report_state_snapshot(
         &mut self,
         buffer: &impl LiveSyncBuffer,
         anchors: Option<(TimestampOffset, TimestampOffset)>,
         estimate: Option<EdgeEstimate>,
+        segment: Option<Duration>,
     ) {
         let now = Instant::now();
         if let Some(last) = self.last_snapshot
@@ -117,6 +119,7 @@ impl LiveSyncTrackStats {
                     .and_then(|estimate| live_edge_distance(estimate.upper_bound.pts)),
                 live_edge_recent_upper_bound_distance: estimate
                     .and_then(|estimate| live_edge_distance(estimate.recent_upper_bound_pts?)),
+                segment_duration: segment,
             },
         ));
     }

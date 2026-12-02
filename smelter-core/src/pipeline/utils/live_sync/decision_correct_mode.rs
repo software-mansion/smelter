@@ -133,12 +133,6 @@ fn correct_shared(
             shared.anchor.target = band.target;
         }
     }
-    if !ctx.audio_started && !ctx.video_started {
-        // We need to do it because current will never converge on target (nothing is actively
-        // nudging it)
-        // We can do it because no track is started, so no continuity to preserve
-        shared.anchor.current = shared.anchor.target;
-    }
     Mode::Shared(shared)
 }
 

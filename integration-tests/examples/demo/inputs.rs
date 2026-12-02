@@ -175,7 +175,7 @@ pub enum InputBufferOption {
     #[strum(to_string = "default")]
     Default,
 
-    #[strum(to_string = "min 200ms, desired 500ms")]
+    #[strum(to_string = "min 200ms, desired 300ms, max: 600ms")]
     Low,
 
     #[strum(to_string = "desired 5s")]
@@ -194,7 +194,7 @@ impl InputBufferOption {
     pub fn serialize_register(&self) -> serde_json::Value {
         match self {
             Self::Default => serde_json::Value::Null,
-            Self::Low => json!({ "min_ms": 200, "desired_ms": 500 }),
+            Self::Low => json!({ "min_ms": 200, "desired_ms": 300, "max_ms": 600 }),
             Self::High => json!(5000),
         }
     }

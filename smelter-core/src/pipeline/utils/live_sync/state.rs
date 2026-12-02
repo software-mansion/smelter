@@ -339,7 +339,8 @@ impl<B: LiveSyncBuffer> SharedState<B> {
         // something right away.
         let is_last_video_frame =
             kind == TrackKind::Video && track.buffer.peek_next_pts().is_none();
-        let decode_only = !is_last_video_frame && anchor.to_output_pts(chunk.pts()) <= now_pts;
+        let decode_only = !is_last_video_frame
+            && anchor.to_output_pts(chunk.pts()) <= now_pts + MIN_QUEUE_HEADROOM;
         if decode_only {
             chunk.mark_decode_only();
         }
@@ -466,9 +467,12 @@ impl<B: LiveSyncBuffer> SharedState<B> {
                 }
                 _ => None,
             };
-            track
-                .stats
-                .report_state_snapshot(&track.buffer, anchors, estimate);
+            track.stats.report_state_snapshot(
+                &track.buffer,
+                anchors,
+                estimate,
+                track.estimator.segment(),
+            );
         }
     }
 }
