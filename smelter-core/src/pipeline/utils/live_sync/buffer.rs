@@ -15,14 +15,14 @@ pub(crate) enum BufferingStrategy {
     /// than the delivery spread (upper minus lower bound, i.e. jitter or the size of a batch), so
     /// if `desired` or `max` do not leave room for it above `min` they are raised to fit (see
     /// [`BufferingStrategy::band`]).
-    HardLowerBound {
+    PriorityLowerBound {
         min: Duration, // compare to lower bound
         max: Duration, // compare to upper bound
         desired: Duration,
     },
     /// The freshest content (upper bound) never gets more than `max`. The slowest content (lower
     /// bound) gets `min` only as far as that allows; content lagging further behind is late.
-    HardUpperBound {
+    PriorityUpperBound {
         min: Duration, // compare to lower bound
         max: Duration, // compare to upper bound
         desired: Duration,
@@ -32,8 +32,8 @@ pub(crate) enum BufferingStrategy {
 impl BufferingStrategy {
     pub fn desired_buffer(&self) -> Duration {
         match *self {
-            BufferingStrategy::HardLowerBound { desired, .. }
-            | BufferingStrategy::HardUpperBound { desired, .. } => desired,
+            BufferingStrategy::PriorityLowerBound { desired, .. }
+            | BufferingStrategy::PriorityUpperBound { desired, .. } => desired,
         }
     }
 
@@ -44,11 +44,11 @@ impl BufferingStrategy {
             return self;
         };
         match &mut self {
-            BufferingStrategy::HardLowerBound { min, max, desired } => {
+            BufferingStrategy::PriorityLowerBound { min, max, desired } => {
                 *desired = Duration::max(*desired, *min + segment);
                 *max = Duration::max(*max, *desired);
             }
-            BufferingStrategy::HardUpperBound { min, max, desired } => {
+            BufferingStrategy::PriorityUpperBound { min, max, desired } => {
                 *desired = Duration::min(Duration::max(*desired, *min + segment), *max);
             }
         }
@@ -94,8 +94,8 @@ impl BufferingStrategy {
     pub(super) fn band(&self, estimation: &EdgeEstimate, now_pts: Timestamp) -> Band {
         let (lower_bound, upper_bound) = (estimation.lower_bound, estimation.upper_bound);
         let strategy = self.with_segment(estimation.segment);
-        let (BufferingStrategy::HardLowerBound { min, max, desired }
-        | BufferingStrategy::HardUpperBound { min, max, desired }) = strategy;
+        let (BufferingStrategy::PriorityLowerBound { min, max, desired }
+        | BufferingStrategy::PriorityUpperBound { min, max, desired }) = strategy;
 
         // Without a stable lower bound the spread is unknown, so the freshest content stands in
         // for the slowest.
@@ -108,12 +108,12 @@ impl BufferingStrategy {
         let freshest_at_desired = Timestamp::offset(upper_bound.pts, now_pts + desired);
 
         let (lower, upper, target) = match strategy {
-            BufferingStrategy::HardLowerBound { .. } => (
+            BufferingStrategy::PriorityLowerBound { .. } => (
                 slowest_at_min,
                 TimestampOffset::max(freshest_at_max, slowest_at_min),
                 TimestampOffset::max(freshest_at_desired, slowest_at_min),
             ),
-            BufferingStrategy::HardUpperBound { .. } => (
+            BufferingStrategy::PriorityUpperBound { .. } => (
                 TimestampOffset::min(slowest_at_min, freshest_at_max),
                 freshest_at_max,
                 TimestampOffset::min(
@@ -243,7 +243,7 @@ mod tests {
 
     const NOW: Timestamp = Timestamp::from_secs(100);
 
-    const STRATEGY: BufferingStrategy = BufferingStrategy::HardLowerBound {
+    const STRATEGY: BufferingStrategy = BufferingStrategy::PriorityLowerBound {
         min: Duration::from_secs(1),
         desired: Duration::from_secs(2),
         max: Duration::from_secs(5),
@@ -290,7 +290,7 @@ mod tests {
         assert_eq!(buffer(band.target), Timestamp::from_secs(3));
     }
 
-    const HARD_UPPER: BufferingStrategy = BufferingStrategy::HardUpperBound {
+    const HARD_UPPER: BufferingStrategy = BufferingStrategy::PriorityUpperBound {
         min: Duration::from_secs(1),
         desired: Duration::from_secs(2),
         max: Duration::from_secs(5),

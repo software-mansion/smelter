@@ -56,7 +56,7 @@ pub(crate) fn start_connection_thread(
     let input_sync = match is_live {
         true => InputSync::Live(LiveSync::new(
             LiveSyncOptions {
-                buffering_strategy: BufferingStrategy::HardLowerBound { min, max, desired },
+                buffering_strategy: BufferingStrategy::PriorityLowerBound { min, max, desired },
                 stabilization_period: Duration::from_millis(500),
                 stabilization_tolerance: Duration::from_millis(100),
                 max_wait: desired * 2,
