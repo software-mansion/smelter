@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix Vulkan H.264 decoding dropping pictures on NVIDIA Blackwell GPUs when stale bytes followed the last slice in the bitstream buffer ([#2357](https://github.com/software-mansion/smelter/pull/2357) by @michael-dm)
+
 ## [v0.5.0](https://github.com/software-mansion/smelter/releases/tag/gpu-video%2Fv0.5.0)
 
 ### ‼️ Major changes

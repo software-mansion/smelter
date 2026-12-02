@@ -155,8 +155,9 @@ impl DecodeInputBuffer {
 
         unsafe {
             let mem = self.allocator.map_memory(&mut self.buffer.allocation)?;
-            let slice = std::slice::from_raw_parts_mut(mem.cast(), data.len());
-            slice.copy_from_slice(data);
+            let slice = std::slice::from_raw_parts_mut(mem, size as usize);
+            slice[..data.len()].copy_from_slice(data);
+            slice[data.len()..].fill(0);
             self.allocator.unmap_memory(&mut self.buffer.allocation);
         }
 
