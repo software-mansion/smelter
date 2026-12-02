@@ -326,7 +326,9 @@ async fn run_video_track_task(
 
     // Groups are kept as long as the reader would keep them, so its late group handling decides
     // what is dropped.
-    let subscription = Subscription::default().with_max_age(track_ctx.late_groups.max_behind);
+    let subscription = Subscription::default()
+        .with_max_age(track_ctx.late_groups.max_behind)
+        .with_priority(60);
     let track = track_ctx
         .broadcast
         .track(&video.name)?
@@ -388,7 +390,9 @@ async fn run_audio_track_task(
 
     // Groups are kept as long as the reader would keep them, so its late group handling decides
     // what is dropped.
-    let subscription = Subscription::default().with_max_age(track_ctx.late_groups.max_behind);
+    let subscription = Subscription::default()
+        .with_max_age(track_ctx.late_groups.max_behind)
+        .with_priority(80);
     let track = track_ctx
         .broadcast
         .track(&audio.name)?
