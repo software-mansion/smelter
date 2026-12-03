@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use ash::vk;
 
@@ -6,9 +6,8 @@ use crate::backends::vulkan::wrappers::Device;
 
 use super::TaskError;
 
-pub(crate) struct CommandBufferPool {
-    inner: Mutex<CommandBufferPoolInner>,
-}
+// TODO: isn't here a second command buffer pool somewhere
+pub(crate) struct CommandBufferPool(Mutex<CommandBufferPoolInner>);
 
 struct CommandBufferPoolInner {
     command_pool: vk::CommandPool,
@@ -24,19 +23,49 @@ pub(crate) enum ReleasedState {
 
 impl CommandBufferPool {
     pub(crate) fn new(device: Arc<Device>, family_index: u32) -> Result<Self, TaskError> {
-        todo!()
+        let create_info = vk::CommandPoolCreateInfo::default()
+            .queue_family_index(family_index)
+            .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
+        let command_pool = unsafe { device.create_command_pool(&create_info, None)? };
+
+        Ok(Self(Mutex::new(CommandBufferPoolInner {
+            command_pool,
+            free: Vec::new(),
+            device,
+        })))
     }
 
     pub(crate) fn begin(&self) -> Result<vk::CommandBuffer, TaskError> {
-        todo!()
+        let mut pool = self.lock();
+        let cmd = match pool.free.pop() {
+            Some(cmd) => cmd,
+            None => {
+                let alloc_info = vk::CommandBufferAllocateInfo::default()
+                    .command_pool(pool.command_pool)
+                    .level(vk::CommandBufferLevel::PRIMARY)
+                    .command_buffer_count(1);
+                unsafe { pool.device.allocate_command_buffers(&alloc_info)?[0] }
+            }
+        };
+
+        let begin_info = vk::CommandBufferBeginInfo::default()
+            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+        unsafe { pool.device.begin_command_buffer(cmd, &begin_info)? };
+
+        Ok(cmd)
     }
 
     pub(crate) fn release(&self, command_buffer: vk::CommandBuffer, state: ReleasedState) {
-        todo!()
+        let mut pool = self.lock();
+        pool.free.push(command_buffer);
     }
 
     pub(super) fn recording(self: &Arc<Self>) -> Result<RecordingGuard, TaskError> {
         todo!()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, CommandBufferPoolInner> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
