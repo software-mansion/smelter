@@ -1,6 +1,9 @@
 use ash::vk;
 
-use crate::backends::vulkan::wrappers::Device;
+use crate::backends::vulkan::wrappers::{
+    Device,
+    tasks::{Access, SubresourceKey},
+};
 
 use super::{BufferRange, ImageLayer, Picture, SessionToken, Step, TaskError, TaskId};
 
@@ -12,7 +15,7 @@ pub(crate) struct Recorder<'a> {
 }
 
 pub(crate) struct BeginCoding<'a> {
-    pub(crate) active: u32,
+    pub(crate) active_bitmap: u32,
     pub(crate) order: Option<&'a [u32]>,
     pub(crate) p_next: Option<&'a mut dyn vk::ExtendsVideoBeginCodingInfoKHR>,
     pub(crate) reset: Option<vk::VideoCodingControlInfoKHR<'a>>,
@@ -29,27 +32,61 @@ impl<'a> Recorder<'a> {
         task: TaskId,
         step: &'a mut Step,
     ) -> Self {
-        todo!()
+        Self {
+            command_buffer,
+            device,
+            task,
+            step,
+        }
     }
 
     pub(crate) fn command_buffer(&self) -> vk::CommandBuffer {
-        todo!()
+        self.command_buffer
     }
 
     pub(crate) fn device(&self) -> &Device {
-        todo!()
+        self.device
+    }
+
+    fn find_access(&self, key: SubresourceKey) -> Result<&Access, TaskError> {
+        let access = self
+            .step
+            .accesses
+            .iter()
+            .find(|a| a.resource.key().is_some_and(|k| k == key));
+
+        access.ok_or(TaskError::UndeclaredInStep)
     }
 
     pub(crate) fn layout_of(&self, range: &ImageLayer) -> Result<vk::ImageLayout, TaskError> {
-        todo!()
+        let access = self.find_access(range.key())?;
+        Ok(access.usage.layout().unwrap())
     }
 
     pub(crate) fn view(&self, picture: &Picture) -> Result<vk::ImageView, TaskError> {
-        todo!()
+        let access = self.find_access(picture.layer.key())?;
+        if access.usage.is_dpb() {
+            return Err(TaskError::DpbUseNeedsSlot {
+                usage: access.usage,
+            });
+        }
+
+        match &access.resource {
+            super::DeclaredResource::Image { view, .. } => {
+                if view.as_ref().map(|v| v.view) != Some(picture.view.view) {
+                    return Err(TaskError::ConflictingView);
+                }
+            }
+            _ => unreachable!(),
+        }
+
+        Ok(picture.view.view)
     }
 
     pub(crate) fn buffer(&self, range: &BufferRange) -> Result<vk::Buffer, TaskError> {
-        todo!()
+        self.find_access(range.key())?;
+
+        Ok(range.buffer.buffer)
     }
 
     pub(crate) fn coding<T>(
@@ -58,11 +95,16 @@ impl<'a> Recorder<'a> {
         begin: BeginCoding<'_>,
         body: impl FnOnce(&mut CodingScope<'_, 'a>) -> Result<T, TaskError>,
     ) -> Result<T, TaskError> {
-        todo!()
+        self.check_session_token(&session)?;
+        let slots = self.reference_slots(begin.active_bitmap, begin.order)?;
     }
 
     fn check_session_token(&self, session: &SessionToken) -> Result<(), TaskError> {
-        todo!()
+        if session.task != self.task || session.step != self.step.id {
+            return Err(TaskError::ForeignSessionToken);
+        }
+
+        Ok(())
     }
 
     fn reference_slots(

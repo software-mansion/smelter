@@ -52,6 +52,8 @@ pub(crate) enum TaskError {
     PartialImport,
     #[error("a task may import at most one image")]
     SecondImport,
+    #[error("dpb usage needs slot: {usage:?}")]
+    DpbUseNeedsSlot { usage: Use },
     #[error("export wants layout {want:?} but the producer leaves {have:?}")]
     ExportLayoutMismatch {
         have: vk::ImageLayout,
@@ -95,6 +97,26 @@ pub(crate) enum TaskError {
     NoTransferBinding,
     #[error("a query was already set on this step")]
     QueryAlreadySet,
+    #[error("binds must be declared before record")]
+    BindAfterRecord,
+    #[error("the picture is bound to slot {first} and to slot {second}")]
+    BindOnePictureToMultipleSlots { first: u32, second: u32 },
+    #[error("slot {slot} is already bound to another picture")]
+    SlotAlreadyBound { slot: u32 },
+    #[error("{usage:?} is a dpb use, but the picture is not bound")]
+    DpbAccessNotBound { usage: Use },
+    #[error("BeginCoding::order lists slot {slot}, which is not bound")]
+    OrderSlotNotBound { slot: u32 },
+    #[error("BeginCoding::order lists slot {slot} twice")]
+    OrderSlotDuplicate { slot: u32 },
+    #[error("BeginCoding::order is missing bound slot {slot}")]
+    OrderSlotMissing { slot: u32 },
+    #[error("a step may open only one coding scope")]
+    CodingTwice,
+    #[error("BeginCoding::reset has flags {flags:?}, which do not contain RESET")]
+    ControlWithoutReset {
+        flags: vk::VideoCodingControlFlagsKHR,
+    },
 
     #[error("step {0} was never finished")]
     UnfinishedStep(&'static str),

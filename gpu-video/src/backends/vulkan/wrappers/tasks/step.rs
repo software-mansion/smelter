@@ -38,7 +38,7 @@ pub(crate) struct Step {
     pub(super) label: &'static str,
     pub(super) queue: StepQueue,
     pub(super) accesses: Vec<Access>,
-    pub(super) binds: Vec<Picture>,
+    pub(super) binds: Vec<DeclaredBind>,
     pub(super) queries: Option<DeclaredQuery>,
     pub(super) session: Option<DeclaredSession>,
     pub(super) after: Vec<StepId>,
@@ -87,7 +87,7 @@ pub(crate) enum DeclaredResource {
 }
 
 impl DeclaredResource {
-    fn key(&self) -> Option<SubresourceKey> {
+    pub(super) fn key(&self) -> Option<SubresourceKey> {
         match self {
             DeclaredResource::Image { range, .. } => Some(range.subresource_key()),
             DeclaredResource::Buffer(buffer_range) => Some(buffer_range.subresource_key()),
@@ -117,6 +117,11 @@ pub(crate) struct DeclaredQuery {
     pub(super) pool: vk::QueryPool,
     pub(super) index: u32,
     pub(super) owner: Arc<dyn Any + Send + Sync>,
+}
+
+pub(crate) struct DeclaredBind {
+    pub(super) picture: Picture,
+    pub(super) slot: u32,
 }
 
 #[must_use = "a step that is not finished poisons its task"]
@@ -156,9 +161,38 @@ impl<'g> StepBuilder<'g> {
         })
     }
 
-    pub(crate) fn binds(&mut self, picture: Picture) -> &mut Self {
-        self.step_mut().binds.push(picture);
-        self
+    pub(crate) fn binds(&mut self, picture: Picture, slot: u32) -> Result<&mut Self, TaskError> {
+        if self.step_ref().body.is_some() {
+            return Err(TaskError::BindAfterRecord);
+        }
+
+        for existing_bind in &self.step_ref().binds {
+            if existing_bind.slot == slot
+                && existing_bind.picture.subresource_key() != picture.subresource_key()
+            {
+                return Err(TaskError::SlotAlreadyBound { slot });
+            }
+
+            if existing_bind.picture.subresource_key() == picture.subresource_key() {
+                if existing_bind.slot == slot {
+                    if existing_bind.picture.view.view != picture.view.view
+                        || existing_bind.picture.view.coded_extent != picture.view.coded_extent
+                    {
+                        return Err(TaskError::ConflictingView);
+                    } else {
+                        return Ok(self);
+                    }
+                } else {
+                    return Err(TaskError::BindOnePictureToMultipleSlots {
+                        first: existing_bind.slot,
+                        second: slot,
+                    });
+                }
+            }
+        }
+
+        self.step_mut().binds.push(DeclaredBind { picture, slot });
+        Ok(self)
     }
 
     pub(crate) fn query<T: ResultQueryData + Send + Sync + 'static>(
@@ -241,7 +275,23 @@ impl<'g> StepBuilder<'g> {
         &mut self,
         f: impl FnOnce(&mut Recorder<'_>) -> Result<(), TaskError>,
     ) -> Result<&mut Self, TaskError> {
-        todo!()
+        if self.step_ref().body.is_some() {
+            return Err(TaskError::RecordAlreadySet);
+        }
+
+        let guard = self.step_ref().queue.pool.recording()?;
+        let device = self.task.executor.device().clone();
+        let mut recorder = Recorder::new(
+            guard.command_buffer(),
+            &device,
+            self.task.id,
+            self.step_mut(),
+        );
+
+        f(&mut recorder)?;
+        self.step_mut().body = Some(guard.end()?);
+
+        Ok(self)
     }
 
     pub(crate) fn finish(mut self) -> Result<StepId, TaskError> {
@@ -284,6 +334,7 @@ impl<'g> StepBuilder<'g> {
         self.check_sharing()?;
         self.check_wgpu_state()?;
         self.check_pictures()?;
+        self.check_dpb_bound()?;
         Ok(())
     }
 
@@ -413,6 +464,26 @@ impl<'g> StepBuilder<'g> {
         Ok(())
     }
 
+    fn check_dpb_bound(&self) -> Result<(), TaskError> {
+        for access in &self.step_ref().accesses {
+            if access.usage.is_dpb() {
+                let key = access.resource.key().unwrap();
+                if !self
+                    .step_ref()
+                    .binds
+                    .iter()
+                    .any(|b| b.picture.subresource_key() == key)
+                {
+                    return Err(TaskError::DpbAccessNotBound {
+                        usage: access.usage,
+                    });
+                }
+            }
+        }
+
+        Ok(())
+    }
+
     fn merge_declarations(&mut self) -> Result<(), TaskError> {
         self.merge_accesses()?;
         self.merge_binds()?;
@@ -490,9 +561,9 @@ impl<'g> StepBuilder<'g> {
 
     fn merge_binds(&mut self) -> Result<(), TaskError> {
         let step = self.step_mut();
-        let mut merged: Vec<Picture> = Vec::new();
+        let mut merged: Vec<DeclaredBind> = Vec::new();
         for bind in step.binds.drain(..) {
-            let key = bind.subresource_key();
+            let key = bind.picture.subresource_key();
 
             if let Some(access) = step
                 .accesses
@@ -505,8 +576,8 @@ impl<'g> StepBuilder<'g> {
 
                 match view {
                     Some(view) => {
-                        if view.view != bind.view.view
-                            || bind.view.coded_extent != view.coded_extent
+                        if view.view != bind.picture.view.view
+                            || bind.picture.view.coded_extent != view.coded_extent
                         {
                             return Err(TaskError::ConflictingView);
                         }
@@ -514,22 +585,13 @@ impl<'g> StepBuilder<'g> {
                         continue;
                     }
                     None => {
-                        *view = Some(bind.view);
+                        *view = Some(bind.picture.view);
                         continue;
                     }
                 }
             }
 
-            let Some(entry) = merged.iter_mut().find(|b| key == b.subresource_key()) else {
-                merged.push(bind);
-                continue;
-            };
-
-            if entry.view.view != bind.view.view
-                || entry.view.coded_extent != bind.view.coded_extent
-            {
-                return Err(TaskError::ConflictingView);
-            }
+            merged.push(bind);
         }
 
         step.binds = merged;
