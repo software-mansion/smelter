@@ -62,15 +62,7 @@ impl EncodeCodec for H264Codec {
         parameters: &FullEncoderParameters<Self>,
         codec_capabilities: &Self::CodecSpecificEncodeCapabilities<'_>,
     ) -> Result<Self::OwnedParameters, VulkanEncoderError> {
-        let sps = VkH264SequenceParameterSet::new_encode(
-            parameters.profile,
-            parameters.width.get(),
-            parameters.height.get(),
-            parameters.max_references.get(),
-            parameters.color_space,
-            parameters.color_range,
-            parameters.framerate,
-        )?;
+        let sps = VkH264SequenceParameterSet::new_encode(parameters)?;
         let pps = VkH264PictureParameterSet::new_encode(codec_capabilities, parameters.profile);
 
         Ok(Self::OwnedParameters {

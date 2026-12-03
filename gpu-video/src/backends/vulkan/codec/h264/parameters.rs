@@ -2,14 +2,17 @@ use ash::vk;
 use h264_reader::nal::sps::{FrameMbsFlags, SeqParameterSet};
 
 use crate::{
-    backends::vulkan::vulkan_encoder::VulkanEncoderError,
-    backends::vulkan::{vulkan_decoder::VulkanDecoderError, wrappers::ProfileInfo},
-    device::{CodecColorDescription, ColorRange, ColorSpace, Rational},
+    backends::vulkan::{
+        codec::h264::H264Codec,
+        vulkan_decoder::VulkanDecoderError,
+        vulkan_encoder::{FullEncoderParameters, VulkanEncoderError},
+        wrappers::ProfileInfo,
+    },
+    device::{CodecColorDescription, ColorRange},
     parameters::ProfileH264,
 };
 
 const MACROBLOCK_SIZE: u32 = 16;
-const LOG2_MAX_FRAME_NUM: u8 = 7;
 
 pub(crate) trait SeqParameterSetExt {
     /// Macroblock-aligned frame size
@@ -250,18 +253,14 @@ impl From<&'_ SeqParameterSet> for VkH264SequenceParameterSet {
 impl VkH264SequenceParameterSet {
     #[allow(non_snake_case)]
     pub(crate) fn new_encode(
-        profile: ProfileH264,
-        width: u32,
-        height: u32,
-        max_references: u32,
-        color_space: ColorSpace,
-        color_range: ColorRange,
-        framerate: Rational,
+        parameters: &FullEncoderParameters<H264Codec>,
     ) -> Result<VkH264SequenceParameterSet, VulkanEncoderError> {
         // separate_colour_plane_flag is 0 so the crop units are based on SubWidthC and SubHeightC for YUV420
         // with enabled frame_mbs_only_flag
         let (CropUnitX, CropUnitY) = (2, 2);
 
+        let width = parameters.width.get();
+        let height = parameters.height.get();
         let width_offset = (MACROBLOCK_SIZE - (width % MACROBLOCK_SIZE)) % MACROBLOCK_SIZE;
         let height_offset = (MACROBLOCK_SIZE - (height % MACROBLOCK_SIZE)) % MACROBLOCK_SIZE;
 
@@ -270,12 +269,14 @@ impl VkH264SequenceParameterSet {
         let frame_crop_right_offset = width_offset / CropUnitX;
         let frame_crop_bottom_offset = height_offset / CropUnitY;
 
-        let video_full_range_flag = match color_range {
+        let video_full_range_flag = match parameters.color_range {
             ColorRange::Full => 1,
             ColorRange::Limited => 0,
         };
-        let color_description: CodecColorDescription = color_space.into();
-        let time_scale = framerate.numerator * 2;
+        let color_description: CodecColorDescription = parameters.color_space.into();
+        let time_scale = parameters.framerate.numerator * 2;
+
+        let max_references = parameters.max_references.get() as u8;
 
         let vui = Box::new(vk::native::StdVideoH264SequenceParameterSetVui {
             flags: vk::native::StdVideoH264SpsVuiFlags {
@@ -303,16 +304,22 @@ impl VkH264SequenceParameterSet {
             colour_primaries: color_description.colour_primaries,
             transfer_characteristics: color_description.transfer_characteristics,
             matrix_coefficients: color_description.matrix_coefficients,
-            num_units_in_tick: framerate.denominator.get(),
+            num_units_in_tick: parameters.framerate.denominator.get(),
             time_scale,
             max_num_reorder_frames: 0, // TODO: B frames
-            max_dec_frame_buffering: max_references as u8,
+            max_dec_frame_buffering: max_references,
             chroma_sample_loc_type_top_field: 0,
             chroma_sample_loc_type_bottom_field: 0,
             reserved1: 0,
             pHrdParameters: std::ptr::null(),
         });
 
+        let log2_max_frame_num = parameters
+            .idr_period
+            .get()
+            .checked_next_power_of_two()
+            .map_or(u32::BITS, u32::ilog2)
+            .clamp(4, 16) as u8;
         let sps = vk::native::StdVideoH264SequenceParameterSet {
             flags: vk::native::StdVideoH264SpsFlags {
                 _bitfield_align_1: [0; 0],
@@ -327,20 +334,20 @@ impl VkH264SequenceParameterSet {
                     0, 1, // vui
                 ),
             },
-            profile_idc: profile.to_profile_idc(),
+            profile_idc: parameters.profile.to_profile_idc(),
             level_idc: vk::native::StdVideoH264LevelIdc_STD_VIDEO_H264_LEVEL_IDC_4_1,
             chroma_format_idc:
                 vk::native::StdVideoH264ChromaFormatIdc_STD_VIDEO_H264_CHROMA_FORMAT_IDC_420,
             seq_parameter_set_id: 0,
             bit_depth_luma_minus8: 0,
             bit_depth_chroma_minus8: 0,
-            log2_max_frame_num_minus4: LOG2_MAX_FRAME_NUM - 4, // TODO: see how this impacts output
+            log2_max_frame_num_minus4: log2_max_frame_num - 4,
             pic_order_cnt_type: vk::native::StdVideoH264PocType_STD_VIDEO_H264_POC_TYPE_0,
             offset_for_non_ref_pic: 0, // only for pic_order_cnt_type 1
             offset_for_top_to_bottom_field: 0, // only for pic_order_cnt_type 1
             log2_max_pic_order_cnt_lsb_minus4: 4, // only for pic_order_cnt_type 0
             num_ref_frames_in_pic_order_cnt_cycle: 0, // only for pic_order_cnt_type 1
-            max_num_ref_frames: max_references as u8,
+            max_num_ref_frames: max_references,
             reserved1: 0,
             pic_width_in_mbs_minus1,
             pic_height_in_map_units_minus1,
