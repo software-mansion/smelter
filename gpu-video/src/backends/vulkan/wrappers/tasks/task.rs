@@ -1,8 +1,4 @@
-use std::{
-    any::Any,
-    collections::HashMap,
-    sync::{Arc, atomic::AtomicBool},
-};
+use std::{any::Any, collections::HashMap, sync::Arc};
 
 use crate::backends::vulkan::wrappers::VideoSession;
 
@@ -31,8 +27,7 @@ pub(crate) struct Task {
     pub(super) import: Option<ImportDecl>,
     pub(super) keep_alive: Vec<Box<dyn Any + Send>>,
     pub(super) on_complete: Option<CompletionCallback>,
-    pub(super) on_abandon: Vec<Arc<AtomicBool>>,
-    pub(super) versions: HashMap<SubresourceKey, (StepId, u32)>,
+    pub(super) write_versions: HashMap<SubresourceKey, (StepId, u32)>,
     pub(super) submitted: bool,
     pub(super) next_step: u32,
 }
@@ -72,7 +67,24 @@ pub(crate) struct ImportDecl {
 
 impl Task {
     pub(super) fn new(executor: Arc<Executor>, context: Arc<ExecutionContextShared>) -> Self {
-        todo!()
+        Self {
+            id: TaskId::next(),
+            executor,
+            context,
+            steps: Vec::new(),
+            unfinished: None,
+            sessions: Vec::new(),
+            host_reads: Vec::new(),
+            #[cfg(feature = "wgpu")]
+            exports: Vec::new(),
+            #[cfg(feature = "wgpu")]
+            import: None,
+            keep_alive: Vec::new(),
+            on_complete: None,
+            write_versions: Default::default(),
+            submitted: false,
+            next_step: 0,
+        }
     }
 
     pub(crate) fn step<'g>(
@@ -80,7 +92,25 @@ impl Task {
         queue: &QueueBinding,
         label: &'static str,
     ) -> StepBuilder<'g> {
-        todo!()
+        let id = self.allocate_step_id();
+
+        StepBuilder {
+            task: self,
+            step: Some(Step {
+                id,
+                label,
+                queue: queue.step_queue(),
+                accesses: Vec::new(),
+                binds: Vec::new(),
+                queries: None,
+                session: None,
+                after: Vec::new(),
+                body: None,
+                keep_alive: Vec::new(),
+                submitted: false,
+                on_abandon: Vec::new(),
+            }),
+        }
     }
 
     pub(crate) fn host_read<R: HostReadable>(
@@ -91,10 +121,6 @@ impl Task {
     }
 
     pub(crate) fn keep_alive<T: Send + 'static>(&mut self, object: T) {
-        todo!()
-    }
-
-    pub(crate) fn on_abandon(&mut self, flag: Arc<AtomicBool>) {
         todo!()
     }
 
@@ -127,38 +153,97 @@ impl Task {
     }
 
     pub(super) fn allocate_step_id(&mut self) -> StepId {
-        todo!()
+        let result = StepId(self.next_step);
+        self.next_step += 1;
+        result
     }
 
     pub(super) fn register_session(
         &mut self,
         step: StepId,
         session: &Arc<VideoSession>,
-        family_index: u32,
     ) -> Result<SessionToken, TaskError> {
-        todo!()
+        session.claim_for_task(self.id)?;
+
+        if !self.sessions.iter().any(|(s, _)| Arc::ptr_eq(s, session)) {
+            self.sessions
+                .push((session.clone(), SessionStatus::Declared));
+        }
+
+        Ok(SessionToken {
+            task: self.id,
+            step,
+            needs_reset: session.is_poisoned(),
+        })
     }
 
-    pub(super) fn bump_version(&mut self, keys: &[SubresourceKey], step: StepId) -> u32 {
-        todo!()
+    pub(super) fn bump_write_version(&mut self, keys: &[SubresourceKey], step: StepId) -> u32 {
+        let max_val = keys
+            .iter()
+            .filter_map(|k| self.write_versions.get(k))
+            .map(|(_, v)| *v)
+            .max()
+            .unwrap_or(0);
+
+        let new_val = max_val + 1;
+
+        for key in keys {
+            self.write_versions.insert(*key, (step, new_val));
+        }
+
+        new_val
     }
 
     pub(super) fn check_input<R: Resource>(
         &self,
         input: &Input<R>,
     ) -> Result<AccessSource, TaskError> {
-        todo!()
+        match input {
+            Input::Current(current) => {
+                let key = current.subresource_key();
+                if let Some((_, version)) = self.write_versions.get(&key) {
+                    Err(TaskError::UseProducedToken { latest: *version })
+                } else {
+                    Ok(AccessSource::Current)
+                }
+            }
+            Input::Produced(produced) => {
+                if produced.task != self.id {
+                    return Err(TaskError::ForeignToken);
+                }
+
+                let key = produced.resource.subresource_key();
+                let Some((step, version)) = self.write_versions.get(&key) else {
+                    return Err(TaskError::UnknownStep);
+                };
+
+                if !self.steps.iter().any(|s| s.id == produced.step) {
+                    return Err(TaskError::UnknownStep);
+                }
+
+                if *version != produced.version {
+                    return Err(TaskError::StaleVersion {
+                        token: produced.version,
+                        latest: *version,
+                    });
+                }
+
+                Ok(AccessSource::Produced {
+                    task: self.id,
+                    step: produced.step,
+                    version: produced.version,
+                })
+            }
+        }
     }
 
     pub(super) fn push_step(&mut self, step: Step) -> StepId {
-        todo!()
+        let id = step.id;
+        self.steps.push(step);
+        id
     }
 
     pub(super) fn poison_unsubmitted_sessions(&mut self) {
-        todo!()
-    }
-
-    pub(super) fn set_abandon_flags(&self) {
         todo!()
     }
 
