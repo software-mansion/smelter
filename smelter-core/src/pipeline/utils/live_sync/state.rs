@@ -127,7 +127,7 @@ impl<B: LiveSyncBuffer> SharedState<B> {
         }
 
         self.publish_deadlines(now);
-        self.report_stats();
+        self.report_stats(now);
     }
 
     /// Runs every transition due at `now` (resets, start decisions, corrections) and releases
@@ -177,7 +177,7 @@ impl<B: LiveSyncBuffer> SharedState<B> {
         }
 
         self.publish_deadlines(now);
-        self.report_stats();
+        self.report_stats(now);
     }
 
     /// Give up on live edge detection; every track releases what it buffered
@@ -189,7 +189,7 @@ impl<B: LiveSyncBuffer> SharedState<B> {
             self.reset_track(kind, now);
         }
         self.publish_deadlines(now);
-        self.report_stats();
+        self.report_stats(now);
     }
 
     /// Oldest input pts each track could still release on time under its current anchor.
@@ -444,9 +444,7 @@ impl<B: LiveSyncBuffer> SharedState<B> {
         }
     }
 
-    fn report_stats(&mut self) {
-        let now = Instant::now();
-        let shared_estimate = self.shared_estimate(now);
+    fn report_stats(&mut self, now: Instant) {
         for kind in [TrackKind::Audio, TrackKind::Video] {
             let track = match kind {
                 TrackKind::Audio => self.audio.as_mut(),
@@ -455,23 +453,9 @@ impl<B: LiveSyncBuffer> SharedState<B> {
             let Some(track) = track else {
                 continue;
             };
-            let anchors = self
-                .mode
-                .and_then(|mode| Some((mode.anchor(kind)?, mode.target(kind)?)));
-            track.stats.report_state_change(kind, self.mode);
-            let estimate = match self.mode {
-                Some(Mode::Shared(shared)) if shared.is_started(kind) => shared_estimate,
-                Some(Mode::Independent(independent)) if independent.anchor(kind).is_some() => {
-                    track.estimator.estimate(now)
-                }
-                _ => None,
-            };
-            track.stats.report_state_snapshot(
-                &track.buffer,
-                anchors,
-                estimate,
-                track.estimator.segment(),
-            );
+            track
+                .stats
+                .report_state(self.mode, &track.buffer, track.estimator.estimate(now));
         }
     }
 }
@@ -482,7 +466,7 @@ pub(super) struct Track<B: LiveSyncBuffer> {
     /// Instant that output timestamps are measured from.
     sync_point: Instant,
     /// Estimator observing only this track's chunks. A track starts only once it has an
-    /// estimate and the estimator is replaced only after the track left the mode
+    /// estimate and the estimator is reset only after the track left the mode
     /// (`reset_track`), so a started track always has an estimate.
     pub estimator: LiveEdgeEstimator,
     buffer: B,

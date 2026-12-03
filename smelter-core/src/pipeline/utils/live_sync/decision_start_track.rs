@@ -32,7 +32,7 @@ pub(super) fn start_track_decision<B: LiveSyncBuffer>(
 
     let both_stable =
         track_estimation.upper_bound.stable && reference_estimation.upper_bound.stable;
-    let waiting_too_long = track_estimation.delivery.observed_for >= state.options.max_wait;
+    let waiting_too_long = track_estimation.observed_for >= state.options.max_wait;
     if !both_stable && !waiting_too_long {
         return None;
     }

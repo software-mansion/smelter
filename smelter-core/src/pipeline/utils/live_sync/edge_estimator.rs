@@ -56,9 +56,7 @@ const RECENT_LOOKBACK_SEGMENTS: u32 = 2;
 /// at [`MIN_LOOKBACK`] for continuous streams (WebRTC, RTMP) and stretches to
 /// cover several segments for batched ones (HLS), up to
 /// [`MAX_LOOKBACK`]. Adaptation to a latency change therefore takes up to one
-/// window; fast reactions (e.g. buffer corrections) should compare the
-/// playback position against delivered content ([`DeliveryStats::last_pts`])
-/// instead.
+/// window.
 ///
 /// Only the estimation lives here; what to do with it (buffering, anchoring,
 /// offset slewing) is up to the caller.
@@ -78,8 +76,6 @@ pub(crate) struct LiveEdgeEstimator {
 
 struct Observations {
     first_observation: Instant,
-    last_observation: Instant,
-    last_pts: Timestamp,
     /// Per-bucket aggregates, oldest first; never empty. Offsets are
     /// `arrival - pts` in nanoseconds relative to the sync point, negative
     /// when pts run ahead of the wall clock.
@@ -129,12 +125,12 @@ pub(crate) struct EdgeEstimate {
     /// ahead of `upper_bound`. It falls behind when the timeline slipped (pts advancing slower
     /// than real time) and the full window has not forgotten the old fastest delivery yet.
     pub recent_upper_bound_pts: Option<Timestamp>,
+    /// Time since the first observed chunk.
+    pub observed_for: Duration,
     /// Typical gap between delivery bursts (e.g. the HLS segment interval), see
-    /// [`SegmentEstimator`]; `None` until enough gaps were observed.
+    /// [`SegmentEstimator`]; `None` until enough gaps were observed. Unlike the other fields,
+    /// it survives a reset.
     pub segment: Option<Duration>,
-    /// Plain statistics of what was actually delivered; unlike the bounds
-    /// they do not extrapolate.
-    pub delivery: DeliveryStats,
 }
 
 impl EdgeEstimate {
@@ -166,18 +162,8 @@ impl EdgeEstimate {
                 audio.recent_upper_bound_pts,
                 video.recent_upper_bound_pts,
             ),
+            observed_for: Duration::max(audio.observed_for, video.observed_for),
             segment: Option::max(audio.segment, video.segment),
-            delivery: DeliveryStats {
-                last_pts: Timestamp::max(audio.delivery.last_pts, video.delivery.last_pts),
-                observed_for: Duration::max(
-                    audio.delivery.observed_for,
-                    video.delivery.observed_for,
-                ),
-                since_last_arrival: Duration::min(
-                    audio.delivery.since_last_arrival,
-                    video.delivery.since_last_arrival,
-                ),
-            },
         })
     }
 
@@ -262,21 +248,6 @@ pub(crate) struct PtsBound {
     pub stable: bool,
 }
 
-/// Observed delivery statistics of the stream.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct DeliveryStats {
-    /// Largest observed pts (not the last received one, so decode order does
-    /// not matter); the newest delivered content.
-    #[allow(dead_code)]
-    pub last_pts: Timestamp,
-    /// Time since the first observed chunk.
-    pub observed_for: Duration,
-    /// Time since the newest observed arrival; the arrival gap currently in
-    /// progress.
-    #[allow(dead_code)]
-    pub since_last_arrival: Duration,
-}
-
 impl LiveEdgeEstimator {
     pub fn new(sync_point: Instant, tolerance: Duration, stabilization_period: Duration) -> Self {
         Self {
@@ -293,11 +264,6 @@ impl LiveEdgeEstimator {
         self.observations = None;
     }
 
-    /// See [`EdgeEstimate::segment`]; unlike the estimate, it is available right after a reset.
-    pub fn segment(&self) -> Option<Duration> {
-        self.segment_estimator.estimate()
-    }
-
     /// Record a chunk with `pts` that arrived at `now`.
     pub fn observe(&mut self, now: Instant, pts: Timestamp) {
         self.segment_estimator.observe(now);
@@ -309,8 +275,6 @@ impl LiveEdgeEstimator {
         let Some(observations) = &mut self.observations else {
             self.observations = Some(Observations {
                 first_observation: now,
-                last_observation: now,
-                last_pts: pts,
                 buckets: VecDeque::from([Bucket {
                     index: now_index,
                     min_offset_ns: offset_ns,
@@ -324,7 +288,7 @@ impl LiveEdgeEstimator {
         // judged before this chunk updates the upper bound, so a later
         // extension does not disqualify chunks observed earlier
         let upper_stable = observations.upper_stable(now, self.stabilization_period);
-        observations.record(now, now_index, offset_ns, pts, upper_stable);
+        observations.record(now_index, offset_ns, upper_stable);
 
         let segment = self.segment_estimator.estimate();
         let (min_offset_ns, _) = observations.offset_bounds_ns(now_index, segment);
@@ -364,12 +328,8 @@ impl LiveEdgeEstimator {
             upper_bound,
             lower_bound,
             recent_upper_bound_pts,
+            observed_for: now.saturating_duration_since(observations.first_observation),
             segment,
-            delivery: DeliveryStats {
-                last_pts: observations.last_pts,
-                observed_for: now.saturating_duration_since(observations.first_observation),
-                since_last_arrival: now.saturating_duration_since(observations.last_observation),
-            },
         })
     }
 
@@ -432,19 +392,9 @@ impl Observations {
         now.saturating_duration_since(self.min_offset_stability.since) > stabilization_period
     }
 
-    /// Record one chunk: update delivery stats, fold the offset into the
-    /// bucket for `now_index` and trim buckets beyond the retention window.
-    fn record(
-        &mut self,
-        now: Instant,
-        now_index: u64,
-        offset_ns: i64,
-        pts: Timestamp,
-        upper_stable: bool,
-    ) {
-        self.last_observation = now;
-        self.last_pts = Timestamp::max(self.last_pts, pts);
-
+    /// Record one chunk: fold the offset into the bucket for `now_index` and trim buckets beyond
+    /// the retention window.
+    fn record(&mut self, now_index: u64, offset_ns: i64, upper_stable: bool) {
         let max_offset_ns = upper_stable.then_some(offset_ns);
         match self.buckets.back_mut() {
             Some(bucket) if bucket.index == now_index => {

@@ -261,7 +261,7 @@ mod tests {
     use super::BufferingStrategy;
     use crate::{
         Timestamp, TimestampOffset,
-        utils::live_sync::edge_estimator::{DeliveryStats, EdgeEstimate, PtsBound},
+        utils::live_sync::edge_estimator::{EdgeEstimate, PtsBound},
     };
 
     const NOW: Timestamp = Timestamp::from_secs(100);
@@ -284,12 +284,8 @@ mod tests {
                 stable: true,
             },
             recent_upper_bound_pts: Some(NOW),
+            observed_for: Duration::from_secs(60),
             segment: None,
-            delivery: DeliveryStats {
-                last_pts: NOW,
-                observed_for: Duration::from_secs(60),
-                since_last_arrival: Duration::ZERO,
-            },
         }
     }
 
