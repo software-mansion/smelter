@@ -128,10 +128,15 @@ impl<'a> VulkanAdapter<'a> {
         let encode_capabilities =
             NativeEncodeCapabilities::query(instance, device, supported_encode_operations);
 
-        let queue_counts = queues
+        let (queue_counts, queue_flags): (Vec<_>, Vec<_>) = queues
             .iter()
-            .map(|q| q.queue_family_properties.queue_count)
-            .collect::<Vec<_>>();
+            .map(|q| {
+                (
+                    q.queue_family_properties.queue_count,
+                    q.queue_family_properties.queue_flags,
+                )
+            })
+            .unzip();
 
         let transfer_queue_idx = queues
             .iter()
@@ -241,6 +246,7 @@ impl<'a> VulkanAdapter<'a> {
                 transfer: QueueIndex {
                     family_index: transfer_queue_idx,
                     queue_count: queue_counts[transfer_queue_idx] as usize,
+                    flags: queue_flags[transfer_queue_idx],
                     video_properties: video_properties[transfer_queue_idx],
                     query_result_status_properties: query_result_status_properties
                         [transfer_queue_idx],
@@ -248,6 +254,7 @@ impl<'a> VulkanAdapter<'a> {
                 compute: QueueIndex {
                     family_index: compute_queue_idx,
                     queue_count: queue_counts[compute_queue_idx] as usize,
+                    flags: queue_flags[compute_queue_idx],
                     video_properties: video_properties[compute_queue_idx],
                     query_result_status_properties: query_result_status_properties
                         [compute_queue_idx],
@@ -255,18 +262,21 @@ impl<'a> VulkanAdapter<'a> {
                 h264_decode: decode_queue_idx.map(|idx| QueueIndex {
                     family_index: idx,
                     queue_count: queue_counts[idx] as usize,
+                    flags: queue_flags[idx],
                     video_properties: video_properties[idx],
                     query_result_status_properties: query_result_status_properties[idx],
                 }),
                 encode: encode_queue_idx.map(|idx| QueueIndex {
                     family_index: idx,
                     queue_count: queue_counts[idx] as usize,
+                    flags: queue_flags[idx],
                     video_properties: video_properties[idx],
                     query_result_status_properties: query_result_status_properties[idx],
                 }),
                 graphics_transfer_compute: QueueIndex {
                     family_index: graphics_transfer_compute_queue_idx,
                     queue_count: 1, // Currently we can only handle 1 queue
+                    flags: queue_flags[graphics_transfer_compute_queue_idx],
                     video_properties: video_properties[graphics_transfer_compute_queue_idx],
                     query_result_status_properties: query_result_status_properties
                         [graphics_transfer_compute_queue_idx],

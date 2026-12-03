@@ -37,10 +37,10 @@ impl TimelineSemaphore {
         Ok(SemaphoreWaitValue(value))
     }
 
-    pub(crate) fn signal(&self, value: SemaphoreWaitValue) -> Result<(), VulkanCommonError> {
+    pub(crate) fn signal(&self, value: u64) -> Result<(), VulkanCommonError> {
         let signal_info = vk::SemaphoreSignalInfo::default()
             .semaphore(self.semaphore)
-            .value(value.0);
+            .value(value);
 
         unsafe { self.device.signal_semaphore(&signal_info)? };
 
