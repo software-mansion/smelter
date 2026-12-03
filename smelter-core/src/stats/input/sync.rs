@@ -71,6 +71,9 @@ pub(crate) struct LiveSyncTrackStateSnapshot {
     /// Like `live_edge_upper_bound_distance`, but the estimate only looks back over a short
     /// window; `None` before the track starts or when nothing arrived within it.
     pub live_edge_recent_upper_bound_distance: Option<Timestamp>,
+    /// Estimated gap between delivery bursts (e.g. the HLS segment interval); `None` until
+    /// enough gaps were observed.
+    pub segment_duration: Option<Duration>,
 }
 
 /// Snapshot of the content held in a sync buffer.
@@ -194,6 +197,10 @@ impl InputSyncTrackState {
                         .snapshot
                         .live_edge_recent_upper_bound_distance
                         .map(|distance| distance.as_secs_f64()),
+                    segment_duration_seconds: live
+                        .snapshot
+                        .segment_duration
+                        .map(|duration| duration.as_secs_f64()),
                     buffer: match live.snapshot.buffer {
                         LiveSyncBufferStats::Fifo { duration } => {
                             LiveSyncBufferStatsReport::Fifo(FifoBufferStatsReport {
@@ -325,6 +332,7 @@ impl InnerInputSyncTrackState {
                             live_edge_lower_bound_distance: None,
                             live_edge_upper_bound_distance: None,
                             live_edge_recent_upper_bound_distance: None,
+                            segment_duration: None,
                         },
                     }))
                 }

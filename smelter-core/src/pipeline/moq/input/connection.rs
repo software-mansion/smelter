@@ -160,11 +160,16 @@ impl BroadcastHandler {
         track_group: IndependentTrackGroup,
         broadcast_ctx: BroadcastCtx,
     ) -> Self {
-        let (min, desired, max) = resolve_buffer_options(broadcast_ctx.buffer);
+        let (min, desired, soft_max, hard_max) = resolve_buffer_options(broadcast_ctx.buffer);
         let sync_stats = InputSyncStatsSender::new(&input_ref, &ctx.stats_sender);
         let input_sync = Arc::new(LiveSync::new(
             LiveSyncOptions {
-                buffering_strategy: BufferingStrategy::Range { min, max, desired },
+                buffering_strategy: BufferingStrategy::PriorityUpperBound {
+                    min,
+                    desired,
+                    soft_max,
+                    hard_max,
+                },
                 stabilization_period: Duration::from_millis(500),
                 stabilization_tolerance: Duration::from_millis(100),
                 max_wait: desired * 2,
@@ -173,7 +178,7 @@ impl BroadcastHandler {
             ctx.queue_ctx.sync_point,
             sync_stats,
         ));
-        let decoder_buffer_size = Duration::max(Duration::from_secs(60), max * 2);
+        let decoder_buffer_size = Duration::max(Duration::from_secs(60), hard_max * 2);
 
         let track_ctx = TrackCtx {
             ctx,
@@ -183,7 +188,7 @@ impl BroadcastHandler {
             input_sync,
             late_groups: LateGroupOptions {
                 grace: Duration::min(Duration::from_secs(1), desired),
-                max_behind: max,
+                max_behind: hard_max,
             },
             decoder_buffer_size,
             should_close: broadcast_ctx.should_close,
@@ -326,7 +331,9 @@ async fn run_video_track_task(
 
     // Groups are kept as long as the reader would keep them, so its late group handling decides
     // what is dropped.
-    let subscription = Subscription::default().with_max_age(track_ctx.late_groups.max_behind);
+    let subscription = Subscription::default()
+        .with_max_age(track_ctx.late_groups.max_behind)
+        .with_priority(60);
     let track = track_ctx
         .broadcast
         .track(&video.name)?
@@ -388,7 +395,9 @@ async fn run_audio_track_task(
 
     // Groups are kept as long as the reader would keep them, so its late group handling decides
     // what is dropped.
-    let subscription = Subscription::default().with_max_age(track_ctx.late_groups.max_behind);
+    let subscription = Subscription::default()
+        .with_max_age(track_ctx.late_groups.max_behind)
+        .with_priority(80);
     let track = track_ctx
         .broadcast
         .track(&audio.name)?

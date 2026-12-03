@@ -18,7 +18,7 @@ pub(super) fn start_track_decision<B: LiveSyncBuffer>(
         return None;
     }
     let track_estimation = state.track(kind)?.estimator.estimate(now)?;
-    let shared_estimation = state.shared_estimator.estimate(now)?;
+    let shared_estimation = state.shared_estimate(now)?;
 
     // The shared estimate mixes both tracks, so once the timelines are known to be unrelated
     // the leader's own edge is the one to wait for.
@@ -32,7 +32,7 @@ pub(super) fn start_track_decision<B: LiveSyncBuffer>(
 
     let both_stable =
         track_estimation.upper_bound.stable && reference_estimation.upper_bound.stable;
-    let waiting_too_long = track_estimation.delivery.observed_for >= state.options.max_wait;
+    let waiting_too_long = track_estimation.observed_for >= state.options.max_wait;
     if !both_stable && !waiting_too_long {
         return None;
     }
@@ -62,7 +62,7 @@ pub(super) fn start_track_decision<B: LiveSyncBuffer>(
     if let None = state.mode
         && !tracks_diverged
     {
-        let anchor = strategy.desired_anchor(&shared_estimation, now_pts);
+        let anchor = strategy.band(&shared_estimation, now_pts).target;
         return Some(Mode::Shared(
             SharedMode::from_anchor(anchor).with_started(kind),
         ));
@@ -108,7 +108,7 @@ pub(super) fn start_track_decision<B: LiveSyncBuffer>(
             // by the offset, so video does not move; the buffer is sized by audio's own
             // estimate from now on.
             let current = old_video_anchor - video_offset;
-            let target = strategy.desired_anchor(&track_estimation, now_pts);
+            let target = strategy.band(&track_estimation, now_pts).target;
 
             IndependentMode {
                 leader_kind: TrackKind::Audio,
@@ -126,7 +126,7 @@ pub(super) fn start_track_decision<B: LiveSyncBuffer>(
         // Audio is selected as a leader with anchor calculated based on estimator results
         TrackKind::Audio => IndependentMode {
             leader_kind: TrackKind::Audio,
-            leader_anchor: SlewingAnchor::new(strategy.desired_anchor(&track_estimation, now_pts)),
+            leader_anchor: SlewingAnchor::new(strategy.band(&track_estimation, now_pts).target),
             secondary_track_offset: None,
         },
 
@@ -148,10 +148,10 @@ pub(super) fn start_track_decision<B: LiveSyncBuffer>(
             IndependentMode {
                 leader_kind: TrackKind::Audio,
                 leader_anchor: match mode {
-                    // when video was starting it might have already polluted shared estimator
+                    // when video was starting it might have already polluted the shared estimate
                     // (and so the shared target), so recalculating target from track estimator
                     Mode::Shared(shared) => SlewingAnchor {
-                        target: strategy.desired_anchor(&audio_estimation, now_pts),
+                        target: strategy.band(&audio_estimation, now_pts).target,
                         ..shared.anchor
                     },
                     Mode::Independent(independent) => independent.leader_anchor,
@@ -165,7 +165,7 @@ pub(super) fn start_track_decision<B: LiveSyncBuffer>(
         // Video is selected as a leader with anchor calculated based on estimator results
         TrackKind::Video => IndependentMode {
             leader_kind: TrackKind::Video,
-            leader_anchor: SlewingAnchor::new(strategy.desired_anchor(&track_estimation, now_pts)),
+            leader_anchor: SlewingAnchor::new(strategy.band(&track_estimation, now_pts).target),
             secondary_track_offset: None,
         },
     }))

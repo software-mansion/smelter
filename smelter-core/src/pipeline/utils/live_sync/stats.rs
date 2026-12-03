@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use super::{buffer::LiveSyncBuffer, edge_estimator::LiveEdgeEstimator, mode::Mode};
+use super::{buffer::LiveSyncBuffer, edge_estimator::EdgeEstimate, mode::Mode};
 use crate::{
     InstantExt, Timestamp, TimestampOffset,
     pipeline::utils::input_sync::{InputSyncStatsSender, TrackKind},
@@ -42,25 +42,6 @@ impl LiveSyncTrackStats {
             .send(self.kind, InputSyncTrackStatsEvent::BytesReceived(size));
     }
 
-    /// Reports the state a track is in only when it differs from the last
-    /// report, so it can be called after every tick.
-    pub fn report_state_change(&mut self, kind: TrackKind, mode: Option<Mode>) {
-        let state = match mode {
-            Some(Mode::Shared(shared)) if shared.is_started(kind) => {
-                LiveSyncTrackState::StartedShared
-            }
-            Some(Mode::Independent(independent)) if independent.anchor(kind).is_some() => {
-                LiveSyncTrackState::StartedIndependent
-            }
-            _ => LiveSyncTrackState::WaitingForStart,
-        };
-        if self.last_state == Some(state) {
-            return;
-        }
-        self.last_state = Some(state);
-        self.send(LiveSyncStatsEvent::StateChanged(state));
-    }
-
     pub fn report_discontinuity(&self) {
         self.send(LiveSyncStatsEvent::Discontinuity);
     }
@@ -83,15 +64,29 @@ impl LiveSyncTrackStats {
         output_pts - self.sync_point.timestamp_now()
     }
 
-    /// Throttled to [`SNAPSHOT_INTERVAL`]. `anchors` is `(current, target)` of the anchor the
-    /// track applies and `estimator` the live edge estimator its mode reads for it (shared in
-    /// `Mode::Shared`, the track's own in `Mode::Independent`), both `None` before it started.
-    pub fn report_state_snapshot(
+    /// Reports the state the track is in when it differs from the last report, and a snapshot
+    /// throttled to [`SNAPSHOT_INTERVAL`], so it can be called after every tick. `estimate` is
+    /// the track's own.
+    pub fn report_state(
         &mut self,
+        mode: Option<Mode>,
         buffer: &impl LiveSyncBuffer,
-        anchors: Option<(TimestampOffset, TimestampOffset)>,
-        estimator: Option<&LiveEdgeEstimator>,
+        estimate: Option<EdgeEstimate>,
     ) {
+        let state = match mode {
+            Some(Mode::Shared(shared)) if shared.is_started(self.kind) => {
+                LiveSyncTrackState::StartedShared
+            }
+            Some(Mode::Independent(independent)) if independent.anchor(self.kind).is_some() => {
+                LiveSyncTrackState::StartedIndependent
+            }
+            _ => LiveSyncTrackState::WaitingForStart,
+        };
+        if self.last_state != Some(state) {
+            self.last_state = Some(state);
+            self.send(LiveSyncStatsEvent::StateChanged(state));
+        }
+
         let now = Instant::now();
         if let Some(last) = self.last_snapshot
             && now.saturating_duration_since(last) < SNAPSHOT_INTERVAL
@@ -99,7 +94,9 @@ impl LiveSyncTrackStats {
             return;
         }
         self.last_snapshot = Some(now);
-        let estimate = estimator.and_then(|estimator| estimator.estimate(now));
+        // (current, target) of the anchor the track applies; `None` before it started
+        let anchors =
+            mode.and_then(|mode| Some((mode.anchor(self.kind)?, mode.target(self.kind)?)));
         let target_offset_distance = match anchors {
             Some((current, target)) => current - target,
             None => TimestampOffset::ZERO,
@@ -118,6 +115,7 @@ impl LiveSyncTrackStats {
                     .and_then(|estimate| live_edge_distance(estimate.upper_bound.pts)),
                 live_edge_recent_upper_bound_distance: estimate
                     .and_then(|estimate| live_edge_distance(estimate.recent_upper_bound_pts?)),
+                segment_duration: estimate.and_then(|estimate| estimate.segment),
             },
         ));
     }

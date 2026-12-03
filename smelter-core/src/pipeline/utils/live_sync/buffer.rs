@@ -9,24 +9,61 @@ use crate::{
 use crate::prelude::*;
 
 /// Buffer measured from the freshest delivered content (the upper bound).
-///
-/// The buffer can never be smaller than the delivery spread (upper minus
-/// lower bound, i.e. jitter or the size of a batch), so if `desired` or
-/// `max` do not leave room for it above `min` they are raised to fit.
 #[derive(Debug, Copy, Clone)]
 pub(crate) enum BufferingStrategy {
-    Range {
+    /// The slowest content (lower bound) gets at least `min`. The buffer can never be smaller
+    /// than the delivery spread (upper minus lower bound, i.e. jitter or the size of a batch), so
+    /// if `desired` or `max` do not leave room for it above `min` they are raised to fit (see
+    /// [`BufferingStrategy::band`]).
+    PriorityLowerBound {
         min: Duration, // compare to lower bound
         max: Duration, // compare to upper bound
         desired: Duration,
+    },
+    /// The freshest content (upper bound) gets more than `soft_max` only as far as the slowest
+    /// content (lower bound) needs it to get `min`, and never more than `hard_max`; content
+    /// lagging further behind is late.
+    PriorityUpperBound {
+        min: Duration, // compare to lower bound
+        desired: Duration,
+        /// Retarget when the buffer goes over it, unless `min` needs more.
+        soft_max: Duration, // compare to upper bound
+        /// Never exceeded, even when `min` is not met.
+        hard_max: Duration, // compare to upper bound
     },
 }
 
 impl BufferingStrategy {
     pub fn desired_buffer(&self) -> Duration {
         match *self {
-            BufferingStrategy::Range { desired, .. } => desired,
+            BufferingStrategy::PriorityLowerBound { desired, .. }
+            | BufferingStrategy::PriorityUpperBound { desired, .. } => desired,
         }
+    }
+
+    /// This strategy with `desired` raised so that `min` is still left right before the next
+    /// segment arrives. The hard bound wins: `max` is raised to fit it, or it is capped at
+    /// `hard_max` (`soft_max` is raised to fit it).
+    fn with_segment(mut self, segment: Option<Duration>) -> Self {
+        let Some(segment) = segment else {
+            return self;
+        };
+        match &mut self {
+            BufferingStrategy::PriorityLowerBound { min, max, desired } => {
+                *desired = Duration::max(*desired, *min + segment);
+                *max = Duration::max(*max, *desired);
+            }
+            BufferingStrategy::PriorityUpperBound {
+                min,
+                desired,
+                soft_max,
+                hard_max,
+            } => {
+                *desired = Duration::min(Duration::max(*desired, *min + segment), *hard_max);
+                *soft_max = Duration::max(*soft_max, *desired);
+            }
+        }
+        self
     }
 
     pub fn max_shift(
@@ -60,39 +97,77 @@ impl BufferingStrategy {
         }
     }
 
-    /// Anchor this strategy aims for: the freshest content at `desired`, or
-    /// further back if the delivery spread does not fit above `min`.
-    pub(super) fn desired_anchor(
-        &self,
-        estimation: &EdgeEstimate,
-        now_pts: Timestamp,
-    ) -> TimestampOffset {
-        let BufferingStrategy::Range { min, desired, .. } = *self;
-        let spread = estimation.spread();
-        Timestamp::offset(
-            estimation.upper_bound.pts,
-            Timestamp::max(now_pts + desired, now_pts + spread + min),
-        )
-    }
-
-    /// Whether the buffer `anchor` produces is within the range this strategy allows;
-    /// when it is not, the anchor should be re-anchored at [`desired_anchor`](Self::desired_anchor).
+    /// Anchors this strategy accepts for `estimation`, and the one it aims for.
     ///
-    /// A lower bound that is not stable (see
-    /// [`PtsBound::stable`](super::edge_estimator::PtsBound::stable)) is not judged.
-    pub(super) fn buffer_in_range(
-        &self,
-        estimation: &EdgeEstimate,
-        anchor: TimestampOffset,
-        now_pts: Timestamp,
-    ) -> bool {
-        let BufferingStrategy::Range { min, max, .. } = *self;
-        let lower_bound = anchor.to_output_pts(estimation.lower_bound.pts);
-        let upper_bound = anchor.to_output_pts(estimation.upper_bound.pts);
-        let spread = estimation.spread();
-        let min_ok = !estimation.lower_bound.stable || lower_bound >= now_pts + min;
-        let max_ok = upper_bound <= Timestamp::max(now_pts + max, now_pts + spread + min);
-        min_ok && max_ok
+    /// The slowest content (lower bound) gets at least `min`, the freshest (upper bound) at most
+    /// the max and ideally `desired`. When the delivery spread does not fit, the hard bound wins.
+    /// Adjusted to the segment size of the estimate (see [`with_segment`](Self::with_segment)).
+    pub(super) fn band(&self, estimation: &EdgeEstimate, now_pts: Timestamp) -> Band {
+        let (lower_bound, upper_bound) = (estimation.lower_bound, estimation.upper_bound);
+        let strategy = self.with_segment(estimation.segment);
+
+        // bigger anchor/offset also represent bigger buffer or mapped pts, so you can think
+        // about clamping anchor/offset as clamping output pts or buffer ranges
+        let (lower, upper, target) = match strategy {
+            BufferingStrategy::PriorityLowerBound { min, max, desired } => {
+                let map_lower_to_min = Timestamp::offset(lower_bound.pts, now_pts + min);
+                let map_upper_to_max = Timestamp::offset(upper_bound.pts, now_pts + max);
+                let map_upper_to_desired = Timestamp::offset(upper_bound.pts, now_pts + desired);
+                (
+                    map_lower_to_min,
+                    TimestampOffset::max(map_upper_to_max, map_lower_to_min),
+                    TimestampOffset::max(map_upper_to_desired, map_lower_to_min),
+                )
+            }
+            BufferingStrategy::PriorityUpperBound {
+                min,
+                desired,
+                soft_max,
+                hard_max,
+            } => {
+                let map_lower_to_min = Timestamp::offset(lower_bound.pts, now_pts + min);
+                let map_upper_to_soft_max = Timestamp::offset(upper_bound.pts, now_pts + soft_max);
+                let map_upper_to_hard_max = Timestamp::offset(upper_bound.pts, now_pts + hard_max);
+                let map_upper_to_desired = Timestamp::offset(upper_bound.pts, now_pts + desired);
+                (
+                    TimestampOffset::min(map_lower_to_min, map_upper_to_hard_max),
+                    // Use soft limit as long as it does not conflict with lower_bound min. If it
+                    // conflicts then use what min needs, up to the hard limit. We can't just use
+                    // hard limit because it will block re-target from triggering.
+                    TimestampOffset::max(
+                        map_upper_to_soft_max,
+                        TimestampOffset::min(map_lower_to_min, map_upper_to_hard_max),
+                    ),
+                    TimestampOffset::min(
+                        TimestampOffset::max(map_upper_to_desired, map_lower_to_min),
+                        map_upper_to_hard_max,
+                    ),
+                )
+            }
+        };
+        Band {
+            lower: lower_bound.stable.then_some(lower),
+            upper,
+            target,
+        }
+    }
+}
+
+/// Range of anchors a [`BufferingStrategy`] accepts, and the anchor it aims for when the current
+/// one falls outside of it. A larger anchor presents the same content later (more buffer).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Band {
+    /// Smallest accepted anchor; `None` while the lower bound of the estimate is not stable (see
+    /// [`PtsBound::stable`](super::edge_estimator::PtsBound::stable)), so it is not judged.
+    pub lower: Option<TimestampOffset>,
+    /// Largest accepted anchor.
+    pub upper: TimestampOffset,
+    pub target: TimestampOffset,
+}
+
+impl Band {
+    pub fn contains(&self, anchor: TimestampOffset) -> bool {
+        self.lower.is_none_or(|lower| anchor >= lower) && anchor <= self.upper
     }
 }
 
@@ -178,3 +253,89 @@ impl<T: InputSyncItem + Send + 'static> LiveSyncBuffer for FifoBuffer<T> {
 }
 
 pub(crate) type ChunkBuffer = FifoBuffer<EncodedInputChunk>;
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::BufferingStrategy;
+    use crate::{
+        Timestamp, TimestampOffset,
+        utils::live_sync::edge_estimator::{EdgeEstimate, PtsBound},
+    };
+
+    const NOW: Timestamp = Timestamp::from_secs(100);
+
+    const STRATEGY: BufferingStrategy = BufferingStrategy::PriorityLowerBound {
+        min: Duration::from_secs(1),
+        desired: Duration::from_secs(2),
+        max: Duration::from_secs(5),
+    };
+
+    /// Freshest content arrives right now, the slowest `lateness` behind it.
+    fn estimate(lateness: Timestamp) -> EdgeEstimate {
+        EdgeEstimate {
+            upper_bound: PtsBound {
+                pts: NOW,
+                stable: true,
+            },
+            lower_bound: PtsBound {
+                pts: NOW - lateness,
+                stable: true,
+            },
+            recent_upper_bound_pts: Some(NOW),
+            observed_for: Duration::from_secs(60),
+            segment: None,
+        }
+    }
+
+    /// Buffer of the freshest content under `anchor`.
+    fn buffer(anchor: TimestampOffset) -> Timestamp {
+        anchor.to_output_pts(NOW) - NOW
+    }
+
+    #[test]
+    fn lateness_goes_over_max() {
+        // 6s late needs 7s of buffer, over `max`
+        let band = STRATEGY.band(&estimate(Timestamp::from_secs(6)), NOW);
+        assert_eq!(buffer(band.target), Timestamp::from_secs(7));
+        assert_eq!(buffer(band.upper), Timestamp::from_secs(7));
+    }
+
+    #[test]
+    fn lateness_within_max() {
+        let band = STRATEGY.band(&estimate(Timestamp::from_secs(2)), NOW);
+        assert_eq!(buffer(band.target), Timestamp::from_secs(3));
+    }
+
+    const HARD_UPPER: BufferingStrategy = BufferingStrategy::PriorityUpperBound {
+        min: Duration::from_secs(1),
+        desired: Duration::from_secs(2),
+        soft_max: Duration::from_secs(4),
+        hard_max: Duration::from_secs(5),
+    };
+
+    #[test]
+    fn hard_upper_bound_caps_lateness_at_hard_max() {
+        // 6s late would need 7s of buffer
+        let band = HARD_UPPER.band(&estimate(Timestamp::from_secs(6)), NOW);
+        assert_eq!(buffer(band.target), Timestamp::from_secs(5));
+        assert_eq!(buffer(band.upper), Timestamp::from_secs(5));
+        assert!(band.contains(band.target));
+    }
+
+    #[test]
+    fn hard_upper_bound_lateness_over_soft_max() {
+        // 3.5s late needs 4.5s of buffer, over `soft_max` but within `hard_max`
+        let band = HARD_UPPER.band(&estimate(Timestamp::from_millis(3500)), NOW);
+        assert_eq!(buffer(band.target), Timestamp::from_millis(4500));
+        assert_eq!(buffer(band.upper), Timestamp::from_millis(4500));
+    }
+
+    #[test]
+    fn hard_upper_bound_lateness_within_max() {
+        let band = HARD_UPPER.band(&estimate(Timestamp::from_secs(2)), NOW);
+        assert_eq!(buffer(band.target), Timestamp::from_secs(3));
+        assert!(!band.contains(band.target - Timestamp::from_millis(100)));
+    }
+}

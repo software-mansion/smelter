@@ -24,7 +24,7 @@ pub struct MoqClientInput {
     pub side_channel: Option<SideChannel>,
     /// Input buffer configuration.
     ///
-    /// Defaults: `desired_ms=2000`, `min_ms=1000`, `max_ms=5000`.
+    /// Defaults: `desired_ms=2000`, `min_ms=1000`, `max_ms=4000`.
     pub buffer: Option<InputBuffer>,
 }
 
