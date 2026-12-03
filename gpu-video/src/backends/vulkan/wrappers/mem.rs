@@ -6,10 +6,12 @@ use vk_mem::Alloc;
 use crate::backends::vulkan::{
     VulkanCommonError, VulkanDeviceInitError,
     codec::h264::parameters::H264DecodeProfileInfo,
-    vulkan_decoder::VulkanDecoderError,
     vulkan_device::EncodingDevice,
     vulkan_encoder::VulkanEncoderError,
-    wrappers::{ImageLayoutTracker, OpenCommandBuffer, ProfileInfo},
+    wrappers::{
+        ImageLayoutTracker, OpenCommandBuffer, ProfileInfo,
+        tasks::{ResourceState, ResourceUsage, Sharing},
+    },
 };
 
 use super::{Device, Instance};
@@ -83,139 +85,6 @@ impl std::ops::Deref for MemoryAllocation {
 impl Drop for MemoryAllocation {
     fn drop(&mut self) {
         unsafe { self.allocator.free_memory(&mut self.allocation) };
-    }
-}
-
-pub(crate) struct DecodeInputBufferPool<'a> {
-    freelist: Arc<Mutex<Vec<DecodeInputBuffer>>>,
-    allocator: Arc<Allocator>,
-    profile: Arc<H264DecodeProfileInfo<'a>>,
-}
-
-impl<'a> DecodeInputBufferPool<'a> {
-    pub(crate) fn new(allocator: Arc<Allocator>, profile: Arc<H264DecodeProfileInfo<'a>>) -> Self {
-        Self {
-            allocator,
-            freelist: Arc::new(Mutex::new(Vec::new())),
-            profile,
-        }
-    }
-
-    pub(crate) fn buffer(&mut self) -> Result<DecodeInputBuffer, VulkanDecoderError> {
-        if let Some(buffer) = self.freelist.lock().unwrap().pop() {
-            return Ok(buffer);
-        }
-
-        DecodeInputBuffer::new(
-            self.allocator.clone(),
-            &self.profile,
-            Arc::downgrade(&self.freelist),
-        )
-    }
-}
-
-pub(crate) struct DecodeInputBuffer {
-    pub(crate) buffer: Buffer,
-    capacity: u64,
-    allocator: Arc<Allocator>,
-    pool_freelist: Weak<Mutex<Vec<DecodeInputBuffer>>>,
-}
-
-impl DecodeInputBuffer {
-    pub(crate) fn new(
-        allocator: Arc<Allocator>,
-        profile: &H264DecodeProfileInfo,
-        pool_freelist: Weak<Mutex<Vec<DecodeInputBuffer>>>,
-    ) -> Result<Self, VulkanDecoderError> {
-        const INITIAL_SIZE: u64 = 1024 * 1024; // 1MiB
-        let buffer = Buffer::new_decode(allocator.clone(), INITIAL_SIZE, profile)?;
-
-        Ok(Self {
-            buffer,
-            capacity: INITIAL_SIZE,
-            allocator,
-            pool_freelist,
-        })
-    }
-
-    /// size must be passed in here for alignment reasons
-    pub(crate) fn upload_data(
-        &mut self,
-        data: &[u8],
-        size: u64,
-        profile: &H264DecodeProfileInfo,
-    ) -> Result<(), VulkanDecoderError> {
-        debug_assert!(data.len() as u64 <= size);
-
-        if self.capacity < size {
-            let new_capacity = size.max(2 * self.capacity);
-            self.buffer = Buffer::new_decode(self.allocator.clone(), new_capacity, profile)?;
-            self.capacity = new_capacity;
-        }
-
-        unsafe {
-            let mem = self.allocator.map_memory(&mut self.buffer.allocation)?;
-            let slice = std::slice::from_raw_parts_mut(mem.cast(), data.len());
-            slice.copy_from_slice(data);
-            self.allocator.unmap_memory(&mut self.buffer.allocation);
-        }
-
-        Ok(())
-    }
-
-    pub(crate) fn release_to_pool(self) {
-        if let Some(pool_freelist) = self.pool_freelist.upgrade() {
-            pool_freelist.lock().unwrap().push(self);
-        }
-    }
-}
-
-pub(crate) struct EncodeOutputBufferPool<'a> {
-    freelist: Arc<Mutex<Vec<EncodeOutputBuffer>>>,
-    allocator: Arc<Allocator>,
-    profile: Arc<ProfileInfo<'a>>,
-    buffer_len: u64,
-}
-
-impl<'a> EncodeOutputBufferPool<'a> {
-    pub(crate) fn new(
-        allocator: Arc<Allocator>,
-        profile: Arc<ProfileInfo<'a>>,
-        buffer_len: u64,
-    ) -> Self {
-        Self {
-            allocator,
-            freelist: Arc::new(Mutex::new(Vec::new())),
-            profile,
-            buffer_len,
-        }
-    }
-
-    pub(crate) fn buffer(&mut self) -> Result<EncodeOutputBuffer, VulkanEncoderError> {
-        if let Some(buffer) = self.freelist.lock().unwrap().pop() {
-            return Ok(buffer);
-        }
-
-        let buffer = Buffer::new_encode(self.allocator.clone(), self.buffer_len, &self.profile)?;
-
-        Ok(EncodeOutputBuffer {
-            buffer,
-            pool_freelist: Arc::downgrade(&self.freelist),
-        })
-    }
-}
-
-pub(crate) struct EncodeOutputBuffer {
-    // TODO: this buffer should grow when necessary
-    pub(crate) buffer: Buffer,
-    pool_freelist: Weak<Mutex<Vec<EncodeOutputBuffer>>>,
-}
-
-impl EncodeOutputBuffer {
-    pub(crate) fn release_to_pool(self) {
-        if let Some(pool_freelist) = self.pool_freelist.upgrade() {
-            pool_freelist.lock().unwrap().push(self);
-        }
     }
 }
 
@@ -379,10 +248,13 @@ fn image_usage_to_wgpu_texture_usages(usage: vk::ImageUsageFlags) -> wgpu::Textu
 }
 
 pub(crate) struct Buffer {
+    // TODO: should become more private
     pub(crate) buffer: vk::Buffer,
     pub(crate) allocation: vk_mem::Allocation,
     allocator: Arc<Allocator>,
     transfer_direction: TransferDirection,
+    pub(super) state: ResourceState,
+    pub(super) size: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -407,6 +279,17 @@ impl Buffer {
             .push_next(&mut profile_list_info);
 
         Self::new(allocator, buffer_create_info, TransferDirection::MemToGpu)
+    }
+
+    pub(crate) fn new_decode_with_data(
+        allocator: Arc<Allocator>,
+        data: &[u8],
+        size: u64,
+        profile: &H264DecodeProfileInfo,
+    ) -> Result<Self, VulkanCommonError> {
+        let mut result = Self::new_decode(allocator, size, profile)?;
+        result.copy_data_into(data)?;
+        Ok(result)
     }
 
     pub(crate) fn new_encode(
@@ -477,11 +360,31 @@ impl Buffer {
         let (buffer, allocation) =
             unsafe { allocator.create_buffer(&create_info, &allocation_create_info)? };
 
+        let sharing = if create_info.p_queue_family_indices.is_null() {
+            &[]
+        } else {
+            unsafe {
+                std::slice::from_raw_parts(
+                    create_info.p_queue_family_indices,
+                    create_info.queue_family_index_count as usize,
+                )
+            }
+        };
+        let sharing = match create_info.sharing_mode {
+            vk::SharingMode::EXCLUSIVE => Sharing::new_exclusive(),
+            vk::SharingMode::CONCURRENT => Sharing::from_families(sharing.iter().copied()),
+            _ => unreachable!(),
+        };
+
+        let state = ResourceState::new(sharing, ResourceUsage::Buffer(create_info.usage), 1);
+
         Ok(Self {
             buffer,
             allocation,
             allocator,
             transfer_direction,
+            state,
+            size: create_info.size,
         })
     }
 
@@ -551,6 +454,7 @@ pub(crate) struct Image {
     allocation: vk_mem::Allocation,
     allocator: Arc<Allocator>,
     tracker: Arc<Mutex<ImageLayoutTracker>>,
+    pub(super) state: ResourceState,
     pub(crate) device: Arc<Device>,
     pub(crate) extent: vk::Extent3D,
 }
@@ -586,10 +490,34 @@ impl Image {
             image_create_info.array_layers as usize,
         )?;
 
+        let families = if image_create_info.p_queue_family_indices.is_null() {
+            &[]
+        } else {
+            unsafe {
+                std::slice::from_raw_parts(
+                    image_create_info.p_queue_family_indices,
+                    image_create_info.queue_family_index_count as usize,
+                )
+            }
+        };
+
+        let sharing = match image_create_info.sharing_mode {
+            vk::SharingMode::CONCURRENT => Sharing::from_families(families.iter().copied()),
+            vk::SharingMode::EXCLUSIVE => Sharing::new_exclusive(),
+            _ => unreachable!(),
+        };
+
+        let state = ResourceState::new(
+            sharing,
+            ResourceUsage::Image(image_create_info.usage),
+            image_create_info.array_layers,
+        );
+
         Ok(Image {
             image,
             allocation,
             device: allocator.device.clone(),
+            state,
             allocator,
             tracker,
             extent,
@@ -836,8 +764,9 @@ impl Drop for Image {
 
 pub(crate) struct ImageView {
     pub(crate) view: vk::ImageView,
-    pub(crate) _image: Arc<Image>,
+    pub(crate) image: Arc<Image>,
     pub(crate) device: Arc<Device>,
+    pub(crate) subresource_range: vk::ImageSubresourceRange,
 }
 
 impl ImageView {
@@ -850,8 +779,9 @@ impl ImageView {
 
         Ok(ImageView {
             view,
-            _image: image,
+            image,
             device: device.clone(),
+            subresource_range: create_info.subresource_range,
         })
     }
 }

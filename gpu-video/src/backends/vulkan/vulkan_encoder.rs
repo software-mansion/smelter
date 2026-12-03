@@ -21,11 +21,10 @@ use crate::{
             queues::{SubmitSync, WaitInfo},
         },
         wrappers::{
-            CommandBufferPool, CommandBufferPoolStorage, DecodedPicturesBuffer, EncodeFeedback,
-            EncodeOutputBuffer, EncodeOutputBufferPool, Image, ImageLayoutTracker, ImageView,
-            ImageWithView, OpenCommandBuffer, ProfileInfo, QueryPool, ResultQuery, ResultQueryPool,
-            SemaphoreWaitValue, Tracker, TrackerKind, VideoEncodeQueueExt, VideoQueueExt,
-            VideoSession, VideoSessionParameters,
+            Buffer, CommandBufferPool, CommandBufferPoolStorage, DecodedPicturesBuffer,
+            EncodeFeedback, Image, ImageLayoutTracker, ImageView, ImageWithView, OpenCommandBuffer,
+            ProfileInfo, QueryPool, ResultQuery, ResultQueryPool, SemaphoreWaitValue, Tracker,
+            TrackerKind, VideoEncodeQueueExt, VideoQueueExt, VideoSession, VideoSessionParameters,
         },
     },
     device::{ColorRange, ColorSpace, Rational},
@@ -296,16 +295,8 @@ pub(crate) struct EncodeSubmission {
     pub(crate) pts: Option<u64>,
     prepended_stream_params: Vec<u8>,
     query: ResultQuery<EncodeFeedback>,
-    output_buffer: Option<EncodeOutputBuffer>,
+    output_buffer: Buffer,
     _in_flight_resources: InFlightEncodeResources,
-}
-
-impl Drop for EncodeSubmission {
-    fn drop(&mut self) {
-        if let Some(output_buffer) = self.output_buffer.take() {
-            output_buffer.release_to_pool();
-        }
-    }
 }
 
 impl EncodeSubmission {
@@ -317,9 +308,8 @@ impl EncodeSubmission {
 
         let mut output = std::mem::take(&mut self.prepended_stream_params);
 
-        let output_buffer = self.output_buffer.as_mut().unwrap();
         let encoded = unsafe {
-            output_buffer.buffer.download_data_from_buffer_at(
+            self.output_buffer.download_data_from_buffer_at(
                 feedback.offset as usize,
                 feedback.bytes_written as usize,
             )?
@@ -371,7 +361,6 @@ pub(crate) struct VulkanEncoder<'a, C: EncodeCodec> {
     session_resources: VideoSessionResources<'a>,
     idr_period_counter: u32,
     idr_period: u32,
-    output_buffer_pool: EncodeOutputBufferPool<'a>,
     counters: C::EncodingCounters,
     active_reference_slots: VecDeque<(usize, C::ReferenceInfo)>,
     rate_control: RateControl,
@@ -457,12 +446,6 @@ impl<'a, C: EncodeCodec + 'a> VulkanEncoder<'a, C> {
             parameters.max_in_flight_submissions.max(1),
         )?;
 
-        let output_buffer_pool = EncodeOutputBufferPool::new(
-            encoding_device.allocator.clone(),
-            profile_info.clone(),
-            Self::OUTPUT_BUFFER_LEN,
-        );
-
         let mut buffer = tracker.command_buffer_pools.encode.begin_buffer()?;
 
         let session_resources = VideoSessionResources::new(
@@ -495,7 +478,6 @@ impl<'a, C: EncodeCodec + 'a> VulkanEncoder<'a, C> {
             query_pool,
             session_resources,
             idr_period: parameters.idr_period.get(),
-            output_buffer_pool,
             rate_control: parameters.rate_control,
             inline_stream_params: parameters.inline_stream_params,
         })
@@ -509,7 +491,11 @@ impl<'a, C: EncodeCodec + 'a> VulkanEncoder<'a, C> {
         pts: Option<u64>,
     ) -> Result<EncodeSubmission, VulkanEncoderError> {
         let query = self.query_pool.query();
-        let output_buffer = self.output_buffer_pool.buffer()?;
+        let output_buffer = Buffer::new_encode(
+            self.encoding_device.allocator.clone(),
+            Self::OUTPUT_BUFFER_LEN,
+            &self.profile_info,
+        )?;
 
         let is_idr = force_idr || self.idr_period_counter == 0;
 
@@ -676,7 +662,7 @@ impl<'a, C: EncodeCodec + 'a> VulkanEncoder<'a, C> {
             .image_view_binding(view.view);
 
         let mut encode_info = vk::VideoEncodeInfoKHR::default()
-            .dst_buffer(output_buffer.buffer.buffer)
+            .dst_buffer(output_buffer.buffer)
             .dst_buffer_range(Self::OUTPUT_BUFFER_LEN)
             .dst_buffer_offset(0)
             .src_picture_resource(src_picture_resource)
@@ -754,7 +740,7 @@ impl<'a, C: EncodeCodec + 'a> VulkanEncoder<'a, C> {
             pts,
             prepended_stream_params,
             query,
-            output_buffer: Some(output_buffer),
+            output_buffer,
             _in_flight_resources: in_flight_resources,
         })
     }

@@ -1,81 +1,90 @@
 use std::{
     any::Any,
-    ops::Range,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use ash::vk;
 
 use crate::backends::vulkan::wrappers::{
-    Buffer, CodingImageBundle, DecodeInputBuffer, DecodedPicturesBuffer, EncodeInputImage,
-    EncodeOutputBuffer, Image, ImageView, ResultQuery, ResultQueryData, VideoSession,
+    Buffer, CodingImageBundle, DecodedPicturesBuffer, EncodeInputImage, Image, ImageView,
+    ResultQuery, ResultQueryData, VideoSession,
 };
 
 use super::{Sharing, TaskError, TaskId, Timeline};
 
 #[derive(Clone)]
-pub(crate) struct ImageRange {
+pub(crate) struct ImageLayer {
     pub(crate) image: Arc<Image>,
-    pub(crate) base_layer: u32,
-    pub(crate) layer_count: u32,
-    pub(super) view: Option<ViewRef>,
+    pub(crate) layer: u32,
     pub(super) owner: Option<Arc<dyn Any + Send + Sync>>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Picture {
+    pub(crate) layer: ImageLayer,
+    pub(super) view: ViewRef,
 }
 
 #[derive(Clone)]
 pub(crate) struct ViewRef {
     pub(super) view: vk::ImageView,
-    pub(super) picture_base_layer: u32,
+    pub(super) layer_in_view: u32,
     pub(super) coded_extent: vk::Extent2D,
     pub(super) owner: Arc<dyn Any + Send + Sync>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct RangeKey {
-    image: *const Image,
-    base_layer: u32,
-    layer_count: u32,
-}
-
-unsafe impl Send for RangeKey {}
-unsafe impl Sync for RangeKey {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum SubresourceKey {
-    ImageLayer { image: *const Image, layer: u32 },
-    Buffer(*const Buffer),
+    ImageLayer { image: vk::Image, layer: u32 },
+    Buffer(vk::Buffer),
     Query { pool: vk::QueryPool, index: u32 },
 }
 
-unsafe impl Send for SubresourceKey {}
-unsafe impl Sync for SubresourceKey {}
-
-impl ImageRange {
+impl ImageLayer {
     pub(crate) fn with_view(
         self,
         view: Arc<ImageView>,
         coded_extent: vk::Extent2D,
-    ) -> Result<Self, TaskError> {
-        todo!()
-    }
+    ) -> Result<Picture, TaskError> {
+        if !Arc::ptr_eq(&self.image, &view.image) {
+            return Err(TaskError::ViewImageMismatch);
+        }
 
-    pub(super) fn key(&self) -> RangeKey {
-        todo!()
-    }
+        let view_base = view.subresource_range.base_array_layer;
+        let view_range = view_base..view_base + view.subresource_range.layer_count;
 
-    pub(super) fn layer_keys(&self) -> impl Iterator<Item = SubresourceKey> + '_ {
-        (self.base_layer..self.base_layer + self.layer_count).map(|layer| {
-            SubresourceKey::ImageLayer {
-                image: Arc::as_ptr(&self.image),
-                layer,
-            }
+        if !view_range.contains(&self.layer) {
+            return Err(TaskError::ViewImageMismatch);
+        }
+
+        Ok(Picture {
+            view: ViewRef {
+                view: view.view,
+                layer_in_view: self.layer - view_base,
+                coded_extent,
+                owner: view,
+            },
+            layer: self,
         })
     }
 
-    pub(super) fn picture_resource(
-        &self,
-    ) -> Result<vk::VideoPictureResourceInfoKHR<'static>, TaskError> {
+    pub(super) fn key(&self) -> SubresourceKey {
+        SubresourceKey::ImageLayer {
+            image: self.image.image,
+            layer: self.layer,
+        }
+    }
+}
+
+impl Picture {
+    pub(super) fn picture_resource(&self) -> vk::VideoPictureResourceInfoKHR<'static> {
         todo!()
+    }
+}
+
+impl From<Picture> for ImageLayer {
+    fn from(picture: Picture) -> Self {
+        picture.layer
     }
 }
 
@@ -89,7 +98,7 @@ pub(crate) struct BufferRange {
 
 impl BufferRange {
     pub(super) fn key(&self) -> SubresourceKey {
-        todo!()
+        SubresourceKey::Buffer(self.buffer.buffer)
     }
 }
 
@@ -107,70 +116,59 @@ impl<T: ResultQueryData> Clone for QueryRef<T> {
 
 impl<T: ResultQueryData> QueryRef<T> {
     pub(super) fn key(&self) -> SubresourceKey {
-        todo!()
-    }
-}
-
-impl<T: ResultQueryData> ResultQuery<T> {
-    pub(crate) fn pool_and_index(&self) -> (vk::QueryPool, u32) {
-        todo!()
+        let (pool, index) = self.query.pool_and_index();
+        SubresourceKey::Query { pool, index }
     }
 }
 
 impl Image {
-    pub(crate) fn layer(self: &Arc<Self>, layer: u32) -> ImageRange {
-        todo!()
-    }
-
-    pub(crate) fn layers(self: &Arc<Self>, layers: Range<u32>) -> ImageRange {
-        todo!()
-    }
-
-    pub(crate) fn all_layers(self: &Arc<Self>) -> ImageRange {
+    pub(crate) fn layer(self: &Arc<Self>, layer: u32) -> ImageLayer {
         todo!()
     }
 
     pub(crate) fn state(&self) -> &ResourceState {
-        todo!()
+        &self.state
     }
 }
 
 impl Buffer {
     pub(crate) fn whole(self: &Arc<Self>) -> BufferRange {
-        todo!()
+        BufferRange {
+            buffer: self.clone(),
+            size: self.size,
+            offset: 0,
+            owner: None,
+        }
     }
 
-    pub(crate) fn range(self: &Arc<Self>, offset: u64, size: u64) -> BufferRange {
-        todo!()
+    pub(crate) fn range(
+        self: &Arc<Self>,
+        offset: u64,
+        size: u64,
+    ) -> Result<BufferRange, TaskError> {
+        if offset + size > self.size {
+            return Err(TaskError::BufferRangeOutOfBounds {
+                offset,
+                range_size: size,
+                buffer_size: self.size,
+            });
+        }
+
+        Ok(BufferRange {
+            buffer: self.clone(),
+            size,
+            offset,
+            owner: None,
+        })
     }
 
     pub(crate) fn state(&self) -> &ResourceState {
-        todo!()
-    }
-}
-
-impl DecodeInputBuffer {
-    pub(crate) fn range(self: &Arc<Self>) -> BufferRange {
-        todo!()
-    }
-
-    pub(super) fn raw(&self) -> vk::Buffer {
-        todo!()
-    }
-}
-
-impl EncodeOutputBuffer {
-    pub(crate) fn range(self: &Arc<Self>) -> BufferRange {
-        todo!()
-    }
-
-    pub(super) fn raw(&self) -> vk::Buffer {
-        todo!()
+        &self.state
     }
 }
 
 impl EncodeInputImage {
-    pub(crate) fn layer(self: &Arc<Self>, layer: u32) -> ImageRange {
+    pub(crate) fn layer(self: &Arc<Self>, layer: u32) -> ImageLayer {
         todo!()
     }
 
@@ -180,21 +178,21 @@ impl EncodeInputImage {
 }
 
 impl CodingImageBundle<'_> {
-    pub(crate) fn slot(&self, i: u32) -> ImageRange {
+    pub(crate) fn slot(&self, i: u32) -> Picture {
         todo!()
     }
 
-    pub(crate) fn slots(&self) -> impl Iterator<Item = ImageRange> + '_ {
+    pub(crate) fn slots(&self) -> impl Iterator<Item = Picture> + '_ {
         (0..self.video_resource_info.len() as u32).map(|i| self.slot(i))
     }
 }
 
 impl DecodedPicturesBuffer<'_> {
-    pub(crate) fn slot(&self, i: u32) -> ImageRange {
+    pub(crate) fn slot(&self, i: u32) -> Picture {
         todo!()
     }
 
-    pub(crate) fn slots(&self) -> impl Iterator<Item = ImageRange> + '_ {
+    pub(crate) fn slots(&self) -> impl Iterator<Item = Picture> + '_ {
         self.image.slots()
     }
 }
@@ -204,22 +202,40 @@ pub(crate) struct SubresourceState {
     pub(crate) layout: vk::ImageLayout,
     pub(crate) last_write: Option<AccessRecord>,
     pub(crate) reads_since: Vec<AccessRecord>,
-    pub(crate) owner: Option<u32>,
+    pub(crate) owned_by_family: Option<u32>,
     pub(crate) exported: bool,
     pub(crate) lent_to_wgpu: bool,
 }
 
 impl SubresourceState {
     pub(super) fn fresh() -> Self {
-        todo!()
+        Self {
+            layout: vk::ImageLayout::UNDEFINED,
+            last_write: None,
+            reads_since: Vec::new(),
+            owned_by_family: None,
+            exported: false,
+            lent_to_wgpu: false,
+        }
     }
 
     pub(super) fn merge_read(&mut self, record: AccessRecord) {
-        todo!()
+        let slot = self
+            .reads_since
+            .iter_mut()
+            .find(|other| Arc::ptr_eq(&other.timeline, &record.timeline));
+
+        if let Some(slot) = slot {
+            slot.value = slot.value.max(record.value);
+            slot.stage |= record.stage;
+            slot.access |= record.access;
+        } else {
+            self.reads_since.push(record);
+        }
     }
 
     pub(super) fn prune_reached(&mut self) {
-        todo!()
+        self.reads_since.retain(|r| !r.is_reached())
     }
 }
 
@@ -234,7 +250,7 @@ pub(crate) struct AccessRecord {
 
 impl AccessRecord {
     pub(super) fn is_reached(&self) -> bool {
-        todo!()
+        self.timeline.completed() >= self.value
     }
 }
 
@@ -253,58 +269,124 @@ pub(crate) enum ResourceUsage {
 
 impl ResourceUsage {
     pub(super) fn contains(self, required: ResourceUsage) -> bool {
-        todo!()
+        match (self, required) {
+            (ResourceUsage::Image(own), ResourceUsage::Image(required)) => own.contains(required),
+            (ResourceUsage::Buffer(own), ResourceUsage::Buffer(required)) => own.contains(required),
+            (ResourceUsage::Session, ResourceUsage::Session) => true,
+            _ => false,
+        }
     }
 }
 
 impl ResourceState {
     pub(crate) fn new(sharing: Sharing, usage: ResourceUsage, subresource_count: u32) -> Self {
-        todo!()
+        Self {
+            sharing,
+            usage,
+            subresources: Mutex::new(
+                vec![SubresourceState::fresh(); subresource_count as usize].into_boxed_slice(),
+            ),
+        }
     }
 
+    /// returns whether all waits are done
     pub(crate) fn reset_for_reuse(&self) -> bool {
-        todo!()
+        let mut lock = self.lock();
+        let mut timelines: Vec<&Arc<Timeline>> = Vec::new();
+
+        for state in lock.iter() {
+            for access in state.reads_since.iter().chain(state.last_write.iter()) {
+                if !timelines.iter().any(|t| Arc::ptr_eq(&access.timeline, t)) {
+                    timelines.push(&access.timeline)
+                }
+            }
+        }
+
+        for timeline in timelines {
+            _ = timeline.refresh();
+        }
+
+        let mut all_clear = true;
+        for state in lock.iter_mut() {
+            state.prune_reached();
+            if let Some(write) = &state.last_write
+                && write.is_reached()
+            {
+                state.last_write = None;
+            }
+
+            if state.last_write.is_some() || !state.reads_since.is_empty() {
+                all_clear = false
+            }
+        }
+
+        all_clear
     }
 
     pub(crate) fn is_lent_to_wgpu(&self) -> bool {
-        todo!()
+        self.lock().iter().any(|s| s.lent_to_wgpu)
     }
 
     pub(crate) fn lend_to_wgpu(&self) {
-        todo!()
+        for state in self.lock().iter_mut() {
+            state.lent_to_wgpu = true;
+        }
     }
 
     pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, Box<[SubresourceState]>> {
-        todo!()
+        self.subresources
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl VideoSession {
     pub(crate) fn is_poisoned(&self) -> bool {
-        todo!()
+        self.poisoned.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub(crate) fn poison(&self) {
-        todo!()
+        self.poisoned
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub(crate) fn family_index(&self) -> u32 {
-        todo!()
+        self.queue_family_index
     }
 
     pub(crate) fn state(&self) -> &ResourceState {
-        todo!()
+        &self.state
     }
 
     pub(super) fn clear_poison(&self) {
-        todo!()
+        self.poisoned
+            .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub(super) fn claim_for_task(&self, task: TaskId) -> Result<(), TaskError> {
-        todo!()
+        let mut guard = self
+            .claimed_by
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        match *guard {
+            Some(claimed_by) if claimed_by == task => Ok(()),
+            Some(_) => Err(TaskError::SessionInOpenTask),
+            None => {
+                *guard = Some(task);
+                Ok(())
+            }
+        }
     }
 
     pub(super) fn release_from_task(&self, task: TaskId) {
-        todo!()
+        let mut guard = self
+            .claimed_by
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        if Some(task) == *guard {
+            *guard = None;
+        }
     }
 }
