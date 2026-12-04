@@ -280,6 +280,7 @@ impl HlsStream {
         let track_sync = input_sync.add_track(
             TrackKind::Audio,
             Box::new(DecoderTrackWriter::new(
+                input_ctx.ctx.clone(),
                 decoder_handle,
                 MediaKind::Audio(AudioCodec::Aac),
                 input_sync.is_live(),
@@ -314,6 +315,7 @@ impl HlsStream {
         let track_sync = input_sync.add_track(
             TrackKind::Video,
             Box::new(DecoderTrackWriter::new(
+                input_ctx.ctx.clone(),
                 decoder_handle,
                 MediaKind::Video(VideoCodec::H264),
                 input_sync.is_live(),
@@ -341,9 +343,6 @@ struct HlsPacket {
     /// Mapping onto the output timeline; identity until the track applies its
     /// own on read.
     anchor: TimestampOffset,
-    /// The packet was late when released (see [`InputSyncItem::mark_decode_only`]). It is sent
-    /// to the decoder only if a presentable packet of the same GOP needs it.
-    decode_only: bool,
 }
 
 impl HlsPacket {
@@ -352,7 +351,6 @@ impl HlsPacket {
             packet,
             time_base,
             anchor: TimestampOffset::ZERO,
-            decode_only: false,
         }
     }
 
@@ -391,30 +389,34 @@ impl InputSyncItem for HlsPacket {
     fn apply_anchor(&mut self, anchor: TimestampOffset) {
         self.anchor = anchor;
     }
-
-    fn mark_decode_only(&mut self) {
-        self.decode_only = true;
-    }
 }
 
 /// Consumer of one HLS track: turns the packets the track releases into
 /// chunks for its decoder thread.
 struct DecoderTrackWriter {
+    ctx: Arc<PipelineCtx>,
     decoder_handle: DecoderThreadHandle,
     kind: MediaKind,
     waiting_for_keyframe: bool,
     pending_discontinuity: bool,
     closed: bool,
-    /// Packets of the current GOP not sent yet. Decode-only packets wait here for a presentable
-    /// packet that needs them decoded; the next keyframe drops them if none came.
+    /// Late packets of the current GOP, not sent yet. They wait for a packet that is not late
+    /// and may reference them; the next keyframe drops them if none came, so a GOP that is
+    /// late as a whole is never decoded.
     held: Vec<HlsPacket>,
 
     is_live: bool,
 }
 
 impl DecoderTrackWriter {
-    fn new(decoder_handle: DecoderThreadHandle, kind: MediaKind, is_live: bool) -> Self {
+    fn new(
+        ctx: Arc<PipelineCtx>,
+        decoder_handle: DecoderThreadHandle,
+        kind: MediaKind,
+        is_live: bool,
+    ) -> Self {
         Self {
+            ctx,
             kind,
             decoder_handle,
             is_live,
@@ -435,7 +437,7 @@ impl DecoderTrackWriter {
         if packet.is_key() {
             self.held.clear();
         }
-        if packet.decode_only {
+        if self.is_late(&packet) {
             self.held.push(packet);
             return;
         }
@@ -443,6 +445,12 @@ impl DecoderTrackWriter {
             self.send_to_decoder(TrackEvent::Chunk(held));
         }
         self.send_to_decoder(TrackEvent::Chunk(packet));
+    }
+
+    /// Live sync maps pts onto the timeline of the queue sync point. The decoder drops late
+    /// content anyway (`PresentStrategy::DropPast`), which is what makes skipping late GOPs safe.
+    fn is_late(&self, packet: &HlsPacket) -> bool {
+        self.is_live && packet.pts() < self.ctx.queue_ctx.sync_point.timestamp_now()
     }
 
     fn maybe_handle_discontinuity(&mut self) {

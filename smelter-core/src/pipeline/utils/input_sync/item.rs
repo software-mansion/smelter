@@ -16,11 +16,6 @@ pub(crate) trait InputSyncItem {
     /// output timeline `anchor` describes. Called by the track when the item
     /// is read.
     fn apply_anchor(&mut self, anchor: TimestampOffset);
-
-    /// Marks the item as decode-only: it was already late when released. Its decoded content is
-    /// dropped by the decoder anyway (`PresentStrategy::DropPast`), so this only lets an input
-    /// skip decoding late content nothing presentable depends on (e.g. a whole late GOP).
-    fn mark_decode_only(&mut self) {}
 }
 
 impl InputSyncItem for EncodedInputChunk {
