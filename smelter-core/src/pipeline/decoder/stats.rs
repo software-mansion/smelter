@@ -27,9 +27,6 @@ impl DecoderStatsSender {
         let EncodedInputEvent::Chunk(chunk) = event else {
             return;
         };
-        if chunk.decode_only {
-            return;
-        }
         self.stats_sender.send(StatsEvent::Input {
             input_ref: self.input_ref.clone(),
             event: InputStatsEvent::Media {

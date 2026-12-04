@@ -5,9 +5,9 @@ use tracing::error;
 
 use crate::pipeline::{
     decoder::{
-        DecodeOnlyFilter, DecoderStatsSender, EncodedInputEvent, VideoDecoder,
-        VideoDecoderInstance, ffmpeg_h264::FfmpegH264Decoder, ffmpeg_vp8::FfmpegVp8Decoder,
-        ffmpeg_vp9::FfmpegVp9Decoder, vulkan_h264::VulkanH264Decoder,
+        DecoderStatsSender, EncodedInputEvent, VideoDecoder, VideoDecoderInstance,
+        ffmpeg_h264::FfmpegH264Decoder, ffmpeg_vp8::FfmpegVp8Decoder, ffmpeg_vp9::FfmpegVp9Decoder,
+        vulkan_h264::VulkanH264Decoder,
     },
     utils::input_sync::TrackKind,
 };
@@ -51,7 +51,6 @@ where
 {
     ctx: Arc<PipelineCtx>,
     decoder: Option<Box<dyn VideoDecoderInstance>>,
-    decode_only_filter: DecodeOnlyFilter,
     stats: DecoderStatsSender,
     last_chunk_kind: Option<MediaKind>,
     source: Source,
@@ -74,7 +73,6 @@ where
             stats: DecoderStatsSender::new(&ctx, input_ref, TrackKind::Video),
             ctx,
             decoder: None,
-            decode_only_filter: DecodeOnlyFilter::default(),
             last_chunk_kind: None,
             source,
             decoders_info,
@@ -154,18 +152,14 @@ where
                     self.ensure_decoder(chunk.kind);
                 }
                 let decoder = self.decoder.as_mut()?;
-                self.decode_only_filter.on_event(&event);
-                let mut frames = decoder.decode(event);
-                frames.retain(|frame| !self.decode_only_filter.should_drop(frame.pts));
-                Some(frames)
+                Some(decoder.decode(event))
             }
             Some(PipelineEvent::EOS) | None => {
-                let mut frames = self
+                let frames = self
                     .decoder
                     .as_mut()
                     .map(|decoder| decoder.flush())
                     .unwrap_or_default();
-                frames.retain(|frame| !self.decode_only_filter.should_drop(frame.pts));
                 match frames.is_empty() {
                     false => Some(frames),
                     true => None,

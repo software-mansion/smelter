@@ -330,19 +330,9 @@ impl<B: LiveSyncBuffer> SharedState<B> {
             true => track.buffer.read(),
             false => track.buffer.try_read(),
         };
-        let Some(mut chunk) = chunk else {
+        let Some(chunk) = chunk else {
             return false;
         };
-
-        // Late content is only decoded, so the decoder catches up instead of the queue playing
-        // it back sped up. The newest video frame is always presented, so the output shows
-        // something right away.
-        let is_last_video_frame =
-            kind == TrackKind::Video && track.buffer.peek_next_pts().is_none();
-        let decode_only = !is_last_video_frame && anchor.to_output_pts(chunk.pts()) <= now_pts;
-        if decode_only {
-            chunk.mark_decode_only();
-        }
 
         mode.nudge_anchor_toward_target(kind, chunk.pts(), self.options.buffering_strategy);
         let anchor = mode.anchor(kind).unwrap_or(anchor);

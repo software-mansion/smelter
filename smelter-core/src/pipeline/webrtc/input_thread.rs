@@ -5,8 +5,8 @@ use tracing::{trace, warn};
 use crate::{
     pipeline::{
         decoder::{
-            AudioDecoderStream, DynamicVideoDecoderStream, KeyframeRequestSender,
-            VideoDecoderMapping, libopus::OpusDecoder,
+            AudioDecoderStream, AudioPresentFilter, DynamicVideoDecoderStream,
+            KeyframeRequestSender, VideoDecoderMapping, libopus::OpusDecoder,
         },
         rtp::{
             RtpInputEvent,
@@ -134,6 +134,7 @@ impl InitializableThread for AudioTrackThread {
             input_ref,
             OpusDecoderOptions { opus_head: None },
             depayloader_stream,
+            AudioPresentFilter::default(),
         )?
         .flatten()
         .inspect(|batch| trace!(?batch, "Sample batch produced"));
