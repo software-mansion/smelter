@@ -323,14 +323,9 @@ impl<Reader: Read + Seek + Send + 'static> TrackChunks<'_, Reader> {
         pts += presentation_delay;
         pts -= self.track_seek;
 
-        // When seeking in video, we start reading from the nearest sync (keyframe)
-        // sample before the seek point so the decoder can build up its reference
-        // frames.
-        //
-        // There needs to be at least one chunk whose PTS <= 0. For most MP4s the first frame
-        // has exactly 0 PTS, but if not we want to avoid an empty frame at the start,
-        // especially when looping.
-        let decode_only = pts + sample_duration <= Timestamp::ZERO;
+        // When seeking in video, we start reading from the nearest sync (keyframe) sample before
+        // the seek point so the decoder can build up its reference frames. Content before pts 0
+        // is dropped after decoding, see `PresentStrategy::DropOlder`.
 
         let chunk = EncodedInputChunk {
             data: sample.bytes,
@@ -340,7 +335,6 @@ impl<Reader: Read + Seek + Send + 'static> TrackChunks<'_, Reader> {
                 DecoderOptions::H264(_) => MediaKind::Video(VideoCodec::H264),
                 DecoderOptions::Aac(_) => MediaKind::Audio(AudioCodec::Aac),
             },
-            decode_only,
         };
         (chunk, sample_duration)
     }

@@ -4,7 +4,7 @@ use tracing::warn;
 
 use crate::{
     pipeline::{
-        decoder::{VideoDecoder, VideoDecoderStream},
+        decoder::{VideoDecoder, VideoDecoderStream, VideoPresentFilter},
         rtp::{
             RtpInputEvent,
             depayloader::{DepayloaderOptions, DepayloaderStream},
@@ -48,8 +48,12 @@ impl<Decoder: VideoDecoder> InitializableThread for RtpVideoThread<Decoder> {
         let (rtp_packet_sender, rtp_packet_receiver) = duration_bounded(RTP_BUFFER);
         let depayloader_stream =
             DepayloaderStream::new(depayloader_options, rtp_packet_receiver.into_iter());
-        let decoder_stream =
-            VideoDecoderStream::<Decoder, _>::new(ctx, input_ref, depayloader_stream.flatten())?;
+        let decoder_stream = VideoDecoderStream::<Decoder, _>::new(
+            ctx,
+            input_ref,
+            depayloader_stream.flatten(),
+            VideoPresentFilter::default(),
+        )?;
 
         let state = Self {
             stream: Box::new(decoder_stream.flatten()),

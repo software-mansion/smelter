@@ -1,21 +1,21 @@
 use std::sync::Arc;
 
-use crate::pipeline::utils::channel::Sender;
+use crate::pipeline::utils::channel::{ReceiverProbe, Sender};
 
 use crate::prelude::*;
 
 pub(super) mod decoder_thread_audio;
 pub(super) mod decoder_thread_video;
 
-mod decode_only_filter;
 mod dynamic_stream;
+mod present_filter;
 mod static_stream;
 mod stats;
 
-use decode_only_filter::DecodeOnlyFilter;
 pub(super) use dynamic_stream::{
     DynamicVideoDecoderStream, KeyframeRequestSender, VideoDecoderMapping,
 };
+pub(crate) use present_filter::{AudioPresentFilter, PresentStrategy, VideoPresentFilter};
 pub(super) use static_stream::{AudioDecoderStream, VideoDecoderStream};
 use stats::DecoderStatsSender;
 
@@ -46,6 +46,9 @@ pub(crate) enum EncodedInputEvent {
     /// Everything the decoder still holds is decoded first.
     Discontinuity,
 }
+
+/// Tells whether chunks are waiting in the input channel of a decoder thread.
+pub(crate) type DecoderInputProbe = ReceiverProbe<PipelineEvent<EncodedInputEvent>>;
 
 #[derive(Debug, Clone)]
 pub(crate) struct DecoderThreadHandle {

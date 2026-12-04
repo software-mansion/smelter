@@ -17,10 +17,10 @@ pub(crate) trait InputSyncItem {
     /// is read.
     fn apply_anchor(&mut self, anchor: TimestampOffset);
 
-    /// Marks the item as decode-only: it still has to reach the decoder
-    /// (later items need it decoded, e.g. video reference frames), but the
-    /// content decoded from it must not be presented.
-    fn mark_decode_only(&mut self);
+    /// Marks the item as decode-only: it was already late when released. Its decoded content is
+    /// dropped by the decoder anyway (`PresentStrategy::DropPast`), so this only lets an input
+    /// skip decoding late content nothing presentable depends on (e.g. a whole late GOP).
+    fn mark_decode_only(&mut self) {}
 }
 
 impl InputSyncItem for EncodedInputChunk {
@@ -35,9 +35,5 @@ impl InputSyncItem for EncodedInputChunk {
     fn apply_anchor(&mut self, anchor: TimestampOffset) {
         self.pts = anchor.to_output_pts(self.pts);
         self.dts = self.dts.map(|dts| anchor.to_output_pts(dts));
-    }
-
-    fn mark_decode_only(&mut self) {
-        self.decode_only = true;
     }
 }

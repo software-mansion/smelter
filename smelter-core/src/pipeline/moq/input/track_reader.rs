@@ -144,7 +144,6 @@ impl MoqTrackReader {
                                     pts,
                                     dts: None,
                                     kind: *kind,
-                                    decode_only: false,
                                 },
                                 group: *sequence,
                                 index: group.index,

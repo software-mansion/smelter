@@ -54,10 +54,6 @@ impl InputSyncItem for MoqChunk {
     fn apply_anchor(&mut self, anchor: TimestampOffset) {
         self.chunk.apply_anchor(anchor);
     }
-
-    fn mark_decode_only(&mut self) {
-        self.chunk.mark_decode_only();
-    }
 }
 
 /// Orders frames by group and index. Frames of a group arrive in order, so the only gaps are a

@@ -334,9 +334,9 @@ impl<B: LiveSyncBuffer> SharedState<B> {
             return false;
         };
 
-        // Late content is only decoded, so the decoder catches up instead of the queue playing
-        // it back sped up. The newest video frame is always presented, so the output shows
-        // something right away.
+        // Late content is marked, so an input can skip decoding it if nothing presentable
+        // depends on it. What is presented is decided after decoding (`PresentStrategy`); the
+        // newest video frame is never marked, so it is always decoded.
         let is_last_video_frame =
             kind == TrackKind::Video && track.buffer.peek_next_pts().is_none();
         let decode_only = !is_last_video_frame && anchor.to_output_pts(chunk.pts()) <= now_pts;

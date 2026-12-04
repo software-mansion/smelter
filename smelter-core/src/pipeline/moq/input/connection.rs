@@ -13,7 +13,7 @@ use tracing::{Instrument, Span, debug, info, trace, warn};
 
 use crate::{
     pipeline::decoder::{
-        DecoderThreadHandle, EncodedInputEvent,
+        DecoderThreadHandle, EncodedInputEvent, PresentStrategy,
         decoder_thread_audio::{AudioDecoderThread, AudioDecoderThreadOptions},
         decoder_thread_video::{VideoDecoderThread, VideoDecoderThreadOptions},
         fdk_aac::FdkAacDecoder,
@@ -498,6 +498,7 @@ fn spawn_video_decoder(
                 transformer: None,
                 frame_sender,
                 input_buffer_size: buffer_size,
+                present_strategy: PresentStrategy::DropPast(ctx.queue_ctx.sync_point),
             },
         )?,
         VideoCodec::Vp9 => VideoDecoderThread::<FfmpegVp9Decoder, _>::spawn(
@@ -508,6 +509,7 @@ fn spawn_video_decoder(
                 transformer: None,
                 frame_sender,
                 input_buffer_size: buffer_size,
+                present_strategy: PresentStrategy::DropPast(ctx.queue_ctx.sync_point),
             },
         )?,
     };
@@ -536,6 +538,7 @@ fn spawn_h264_video_decoder(
         transformer: config.map(H264AvccToAnnexB::new),
         frame_sender,
         input_buffer_size: buffer_size,
+        present_strategy: PresentStrategy::DropPast(ctx.queue_ctx.sync_point),
     };
 
     let default_decoder = match ctx.graphics_context.has_vulkan_decoder_support() {
@@ -573,6 +576,7 @@ fn spawn_audio_decoder(
                 decoder_options: FdkAacDecoderOptions { asc },
                 samples_sender: sample_sender,
                 input_buffer_size: buffer_size,
+                present_strategy: PresentStrategy::DropPast(ctx.queue_ctx.sync_point),
             };
             Ok(AudioDecoderThread::<FdkAacDecoder>::spawn(
                 input_ref.clone(),
@@ -586,6 +590,7 @@ fn spawn_audio_decoder(
                 decoder_options: OpusDecoderOptions { opus_head: None },
                 samples_sender: sample_sender,
                 input_buffer_size: buffer_size,
+                present_strategy: PresentStrategy::DropPast(ctx.queue_ctx.sync_point),
             };
             Ok(AudioDecoderThread::<OpusDecoder>::spawn(
                 input_ref.clone(),

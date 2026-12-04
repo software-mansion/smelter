@@ -4,7 +4,7 @@ use tracing::warn;
 
 use crate::{
     pipeline::{
-        decoder::{AudioDecoder, AudioDecoderStream},
+        decoder::{AudioDecoder, AudioDecoderStream, AudioPresentFilter},
         rtp::{
             RtpInputEvent,
             depayloader::{DepayloaderOptions, DepayloaderStream},
@@ -67,6 +67,7 @@ impl<Decoder: AudioDecoder + 'static> InitializableThread for RtpAudioThread<Dec
             input_ref,
             decoder_options,
             depayloader_stream.flatten(),
+            AudioPresentFilter::default(),
         )?;
 
         let state = Self {

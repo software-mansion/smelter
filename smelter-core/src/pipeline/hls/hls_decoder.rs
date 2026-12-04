@@ -8,7 +8,7 @@ use tracing::warn;
 use crate::{
     pipeline::{
         decoder::{
-            DecoderThreadHandle,
+            DecoderThreadHandle, PresentStrategy,
             decoder_thread_audio::{AudioDecoderThread, AudioDecoderThreadOptions},
             decoder_thread_video::{VideoDecoderThread, VideoDecoderThreadOptions},
             fdk_aac, ffmpeg_h264, vulkan_h264,
@@ -27,6 +27,7 @@ pub(super) fn spawn_video_decoder(
     extradata: Option<Bytes>,
     frame_sender: QueueSender<Frame>,
     buffer_size: Duration,
+    present_strategy: PresentStrategy,
 ) -> Result<DecoderThreadHandle, InputInitError> {
     let h264_config = extradata
         .map(H264AvcDecoderConfig::parse)
@@ -59,6 +60,7 @@ pub(super) fn spawn_video_decoder(
         transformer: h264_config.map(H264AvccToAnnexB::new),
         frame_sender,
         input_buffer_size: buffer_size,
+        present_strategy,
     };
     let input_ref = input.input_ref.clone();
     let handle = match decoder {
@@ -82,6 +84,7 @@ pub(super) fn spawn_audio_decoder(
     extradata: Option<Bytes>,
     samples_sender: QueueSender<InputAudioSamples>,
     buffer_size: Duration,
+    present_strategy: PresentStrategy,
 ) -> Result<DecoderThreadHandle, InputInitError> {
     let handle = AudioDecoderThread::<fdk_aac::FdkAacDecoder>::spawn(
         input.input_ref.clone(),
@@ -92,6 +95,7 @@ pub(super) fn spawn_audio_decoder(
             decoder_options: FdkAacDecoderOptions { asc: extradata },
             samples_sender,
             input_buffer_size: buffer_size,
+            present_strategy,
         },
     )?;
     Ok(handle)
