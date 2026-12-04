@@ -15,7 +15,7 @@ mod stats;
 pub(super) use dynamic_stream::{
     DynamicVideoDecoderStream, KeyframeRequestSender, VideoDecoderMapping,
 };
-pub(crate) use present_filter::{AudioPresentFilter, PresentStrategy, VideoPresentFilter};
+pub(crate) use present_filter::{AudioPresentFilter, PresentPolicy, VideoPresentFilter};
 pub(super) use static_stream::{AudioDecoderStream, VideoDecoderStream};
 use stats::DecoderStatsSender;
 

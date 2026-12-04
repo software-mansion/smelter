@@ -13,7 +13,7 @@ use tracing::{Level, debug, error, span, trace, warn};
 use crate::{
     pipeline::{
         decoder::{
-            DecoderThreadHandle, EncodedInputEvent, PresentStrategy,
+            DecoderThreadHandle, EncodedInputEvent, PresentPolicy,
             decoder_thread_audio::{AudioDecoderThread, AudioDecoderThreadOptions},
             decoder_thread_video::{VideoDecoderThread, VideoDecoderThreadOptions},
             fdk_aac, ffmpeg_h264, vulkan_h264,
@@ -40,7 +40,7 @@ const MIN_CHUNK_BUFFER_DURATION: Duration = Duration::from_millis(200);
 
 /// Every decoder thread starts at pts 0 (initial read, seek and loop all spawn new ones), and
 /// what was decoded from the keyframe before it is not presented.
-const MP4_PRESENT_STRATEGY: PresentStrategy = PresentStrategy::DropOlder(Timestamp::ZERO);
+const MP4_PRESENT_POLICY: PresentPolicy = PresentPolicy::StartAt(Timestamp::ZERO);
 
 /// MP4 input - reads from a local file or downloaded URL, demuxes H.264/AAC tracks,
 /// decodes, and feeds frames/samples into the queue. Supports seek, pause, and resume.
@@ -451,7 +451,7 @@ impl TrackManagerThread {
                         transformer: Some(H264AvccToAnnexB::new(h264_config.clone())),
                         frame_sender,
                         input_buffer_size: self.chunk_buffer_duration,
-                        present_strategy: MP4_PRESENT_STRATEGY,
+                        present_policy: MP4_PRESENT_POLICY,
                     },
                 )?
             }
@@ -469,7 +469,7 @@ impl TrackManagerThread {
                         transformer: Some(H264AvccToAnnexB::new(h264_config.clone())),
                         frame_sender,
                         input_buffer_size: self.chunk_buffer_duration,
-                        present_strategy: MP4_PRESENT_STRATEGY,
+                        present_policy: MP4_PRESENT_POLICY,
                     },
                 )?
             }
@@ -496,7 +496,7 @@ impl TrackManagerThread {
                     },
                     samples_sender,
                     input_buffer_size: self.chunk_buffer_duration,
-                    present_strategy: MP4_PRESENT_STRATEGY,
+                    present_policy: MP4_PRESENT_POLICY,
                 },
             )?,
             _ => {

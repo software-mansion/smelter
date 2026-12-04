@@ -9,7 +9,7 @@ use tracing::{Level, Span, debug, info, span, trace, warn};
 
 use crate::{
     pipeline::{
-        decoder::{DecoderThreadHandle, EncodedInputEvent, PresentStrategy},
+        decoder::{DecoderThreadHandle, EncodedInputEvent, PresentPolicy},
         input::Input,
         utils::{
             channel::TrySendError,
@@ -266,16 +266,18 @@ impl HlsStream {
         samples_sender: QueueSender<InputAudioSamples>,
         decoder_buffer_size: Duration,
     ) -> Result<BufferTrackWriter, InputInitError> {
-        let present_strategy = match input_sync.is_live() {
-            true => PresentStrategy::DropPast(input_ctx.ctx.queue_ctx.sync_point),
-            false => PresentStrategy::Always,
+        let present_policy = match input_sync.is_live() {
+            true => PresentPolicy::DropLate {
+                sync_point: input_ctx.ctx.queue_ctx.sync_point,
+            },
+            false => PresentPolicy::Always,
         };
         let decoder_handle = spawn_audio_decoder(
             input_ctx,
             self.extradata,
             samples_sender,
             decoder_buffer_size,
-            present_strategy,
+            present_policy,
         )?;
         let track_sync = input_sync.add_track(
             TrackKind::Audio,
@@ -301,16 +303,18 @@ impl HlsStream {
         frame_sender: QueueSender<Frame>,
         decoder_buffer_size: Duration,
     ) -> Result<BufferTrackWriter, InputInitError> {
-        let present_strategy = match input_sync.is_live() {
-            true => PresentStrategy::DropPast(input_ctx.ctx.queue_ctx.sync_point),
-            false => PresentStrategy::Always,
+        let present_policy = match input_sync.is_live() {
+            true => PresentPolicy::DropLate {
+                sync_point: input_ctx.ctx.queue_ctx.sync_point,
+            },
+            false => PresentPolicy::Always,
         };
         let decoder_handle = spawn_video_decoder(
             input_ctx,
             self.extradata,
             frame_sender,
             decoder_buffer_size,
-            present_strategy,
+            present_policy,
         )?;
         let track_sync = input_sync.add_track(
             TrackKind::Video,
@@ -448,7 +452,7 @@ impl DecoderTrackWriter {
     }
 
     /// Live sync maps pts onto the timeline of the queue sync point. The decoder drops late
-    /// content anyway (`PresentStrategy::DropPast`), which is what makes skipping late GOPs safe.
+    /// content anyway (`PresentPolicy::DropLate`), which is what makes skipping late GOPs safe.
     fn is_late(&self, packet: &HlsPacket) -> bool {
         self.is_live && packet.pts() < self.ctx.queue_ctx.sync_point.timestamp_now()
     }

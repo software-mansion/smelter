@@ -9,7 +9,7 @@ use crate::{
     error::DecoderInitError,
     pipeline::decoder::{
         BytestreamTransformStream, BytestreamTransformer, DecoderThreadHandle, EncodedInputEvent,
-        PresentStrategy, VideoDecoderStream, VideoPresentFilter,
+        PresentPolicy, VideoDecoderStream, VideoPresentFilter,
     },
     queue::QueueSender,
     utils::{InitializableThread, ThreadMetadata, channel::duration_bounded},
@@ -23,7 +23,7 @@ pub(crate) struct VideoDecoderThreadOptions<Transformer: BytestreamTransformer> 
     pub transformer: Option<Transformer>,
     pub frame_sender: QueueSender<Frame>,
     pub input_buffer_size: Duration,
-    pub present_strategy: PresentStrategy,
+    pub present_policy: PresentPolicy,
 }
 
 pub(crate) struct VideoDecoderThread<Decoder: VideoDecoder, Transformer: BytestreamTransformer> {
@@ -50,11 +50,10 @@ where
             transformer,
             frame_sender,
             input_buffer_size: buffer_size,
-            present_strategy,
+            present_policy,
         } = options;
         let (chunk_sender, chunk_receiver) = duration_bounded(buffer_size);
-        let present_filter =
-            VideoPresentFilter::new(present_strategy, Some(chunk_receiver.probe()));
+        let present_filter = VideoPresentFilter::new(present_policy, Some(chunk_receiver.probe()));
 
         let transformed_bytestream =
             BytestreamTransformStream::new(transformer, chunk_receiver.into_iter());

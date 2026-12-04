@@ -11,9 +11,9 @@ use crate::prelude::*;
 ///
 /// Decoders buffer and reorder, and a chunk does not have to map onto a single frame, so the
 /// decision is never tied to the chunk content came from. It uses only the pts of the decoded
-/// content, and for [`PresentStrategy::DropPast`] a clock and whether more input is waiting.
+/// content, and for [`PresentPolicy::DropLate`] a clock and whether more input is waiting.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) enum PresentStrategy {
+pub(crate) enum PresentPolicy {
     /// Present everything.
     #[default]
     Always,
@@ -24,19 +24,19 @@ pub(crate) enum PresentStrategy {
     ///
     /// The threshold is absolute, so an input that restarts its timeline within one decoder
     /// must not use it.
-    DropOlder(Timestamp),
+    StartAt(Timestamp),
     /// Drop content that is already past due while newer input is waiting to be decoded, e.g. a
-    /// burst delivered by a live input that fell behind. The value is the queue sync point, so pts
-    /// have to be on its timeline (as with live sync).
+    /// burst delivered by a live input that fell behind. Pts have to be on the timeline of the
+    /// queue sync point (as with live sync).
     ///
     /// A late frame is presented if nothing newer is known to come, so a stream that is behind
     /// keeps showing its newest content instead of freezing.
-    DropPast(Instant),
+    DropLate { sync_point: Instant },
 }
 
-/// Applies a [`PresentStrategy`] to the frames a video decoder returns.
+/// Applies a [`PresentPolicy`] to the frames a video decoder returns.
 pub(crate) struct VideoPresentFilter {
-    strategy: PresentStrategy,
+    policy: PresentPolicy,
     /// Tells if more input is waiting for the decoder. Without it, input never counts as waiting.
     input: Option<DecoderInputProbe>,
     /// Newest frame below the threshold. Whether it is presented depends on the frames that
@@ -46,14 +46,14 @@ pub(crate) struct VideoPresentFilter {
 
 impl Default for VideoPresentFilter {
     fn default() -> Self {
-        Self::new(PresentStrategy::Always, None)
+        Self::new(PresentPolicy::Always, None)
     }
 }
 
 impl VideoPresentFilter {
-    pub fn new(strategy: PresentStrategy, input: Option<DecoderInputProbe>) -> Self {
+    pub fn new(policy: PresentPolicy, input: Option<DecoderInputProbe>) -> Self {
         Self {
-            strategy,
+            policy,
             input,
             held: None,
         }
@@ -62,14 +62,14 @@ impl VideoPresentFilter {
     /// Call with the frames of every decode call, in the order the decoder returned them.
     pub fn filter(&mut self, frames: Vec<Frame>) -> Vec<Frame> {
         let mut output = Vec::with_capacity(frames.len() + 1);
-        match self.strategy {
-            PresentStrategy::Always => return frames,
-            PresentStrategy::DropOlder(start) => {
+        match self.policy {
+            PresentPolicy::Always => return frames,
+            PresentPolicy::StartAt(start) => {
                 for frame in frames {
                     self.drop_older(start, frame, &mut output);
                 }
             }
-            PresentStrategy::DropPast(sync_point) => {
+            PresentPolicy::DropLate { sync_point } => {
                 for frame in frames {
                     self.drop_past(sync_point, frame, &mut output);
                 }
@@ -125,26 +125,26 @@ impl VideoPresentFilter {
     }
 }
 
-/// Applies a [`PresentStrategy`] to the batches an audio decoder returns.
+/// Applies a [`PresentPolicy`] to the batches an audio decoder returns.
 ///
 /// Batches are dropped only if they end before the threshold. Batches that overlap it are kept
 /// whole, the mixer drops the part before it. There is no "newest content" to keep like for
 /// video: a batch that is entirely in the past would not be played anyway.
 #[derive(Default)]
 pub(crate) struct AudioPresentFilter {
-    strategy: PresentStrategy,
+    policy: PresentPolicy,
 }
 
 impl AudioPresentFilter {
-    pub fn new(strategy: PresentStrategy) -> Self {
-        Self { strategy }
+    pub fn new(policy: PresentPolicy) -> Self {
+        Self { policy }
     }
 
     pub fn filter(&self, mut batches: Vec<InputAudioSamples>) -> Vec<InputAudioSamples> {
-        let threshold = match self.strategy {
-            PresentStrategy::Always => return batches,
-            PresentStrategy::DropOlder(start) => start,
-            PresentStrategy::DropPast(sync_point) => sync_point.timestamp_now(),
+        let threshold = match self.policy {
+            PresentPolicy::Always => return batches,
+            PresentPolicy::StartAt(start) => start,
+            PresentPolicy::DropLate { sync_point } => sync_point.timestamp_now(),
         };
         batches.retain(|batch| {
             let keep = batch.end_pts() > threshold;

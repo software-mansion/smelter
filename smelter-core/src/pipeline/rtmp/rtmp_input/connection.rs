@@ -12,7 +12,7 @@ use crate::{
     error::DecoderInitError,
     pipeline::{
         decoder::{
-            DecoderThreadHandle, EncodedInputEvent, PresentStrategy,
+            DecoderThreadHandle, EncodedInputEvent, PresentPolicy,
             decoder_thread_audio::{AudioDecoderThread, AudioDecoderThreadOptions},
             decoder_thread_video::{VideoDecoderThread, VideoDecoderThreadOptions},
             fdk_aac::FdkAacDecoder,
@@ -238,9 +238,11 @@ impl RtmpConnectionState {
             .add_video_track()
             .map_err(|_| RtmpConnectionError::TrackClosed)?;
 
-        let present_strategy = match self.input_sync.is_live() {
-            true => PresentStrategy::DropPast(self.ctx.queue_ctx.sync_point),
-            false => PresentStrategy::Always,
+        let present_policy = match self.input_sync.is_live() {
+            true => PresentPolicy::DropLate {
+                sync_point: self.ctx.queue_ctx.sync_point,
+            },
+            false => PresentPolicy::Always,
         };
         let handle = spawn_video_decoder(
             &self.ctx,
@@ -249,7 +251,7 @@ impl RtmpConnectionState {
             config,
             frame_sender,
             self.decoder_buffer_size,
-            present_strategy,
+            present_policy,
         )?;
 
         let sink = RtmpTrackSink::new(handle, self.input_sync.is_live());
@@ -267,9 +269,11 @@ impl RtmpConnectionState {
             .track_group
             .add_audio_track()
             .map_err(|_| RtmpConnectionError::TrackClosed)?;
-        let present_strategy = match self.input_sync.is_live() {
-            true => PresentStrategy::DropPast(self.ctx.queue_ctx.sync_point),
-            false => PresentStrategy::Always,
+        let present_policy = match self.input_sync.is_live() {
+            true => PresentPolicy::DropLate {
+                sync_point: self.ctx.queue_ctx.sync_point,
+            },
+            false => PresentPolicy::Always,
         };
         let handle = spawn_audio_decoder(
             &self.ctx,
@@ -277,7 +281,7 @@ impl RtmpConnectionState {
             config,
             samples_sender,
             self.decoder_buffer_size,
-            present_strategy,
+            present_policy,
         )?;
 
         let sink = RtmpTrackSink::new(handle, self.input_sync.is_live());
@@ -343,7 +347,7 @@ fn spawn_video_decoder(
     config: VideoConfig,
     frame_sender: QueueSender<Frame>,
     buffer_size: Duration,
-    present_strategy: PresentStrategy,
+    present_policy: PresentPolicy,
 ) -> Result<DecoderThreadHandle, RtmpConnectionError> {
     let codec = config.codec;
     let transformer = match codec {
@@ -360,7 +364,7 @@ fn spawn_video_decoder(
         transformer,
         frame_sender,
         input_buffer_size: buffer_size,
-        present_strategy,
+        present_policy,
     };
 
     let decoder_opt = match codec {
@@ -402,7 +406,7 @@ fn spawn_audio_decoder(
     config: AudioConfig,
     samples_sender: QueueSender<InputAudioSamples>,
     buffer_size: Duration,
-    present_strategy: PresentStrategy,
+    present_policy: PresentPolicy,
 ) -> Result<DecoderThreadHandle, RtmpConnectionError> {
     let input_ref = input_ref.clone();
     let handle = match config.codec {
@@ -415,7 +419,7 @@ fn spawn_audio_decoder(
                 },
                 samples_sender,
                 input_buffer_size: buffer_size,
-                present_strategy,
+                present_policy,
             };
             AudioDecoderThread::<FdkAacDecoder>::spawn(input_ref, options)
                 .map_err(RtmpConnectionError::InitAudioDecoder)?
@@ -429,7 +433,7 @@ fn spawn_audio_decoder(
                 },
                 samples_sender,
                 input_buffer_size: buffer_size,
-                present_strategy,
+                present_policy,
             };
             AudioDecoderThread::<OpusDecoder>::spawn(input_ref, options)
                 .map_err(RtmpConnectionError::InitAudioDecoder)?

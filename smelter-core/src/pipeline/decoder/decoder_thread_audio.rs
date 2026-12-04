@@ -4,7 +4,7 @@ use tracing::warn;
 
 use crate::{
     pipeline::decoder::{
-        AudioDecoderStream, AudioPresentFilter, DecoderThreadHandle, PresentStrategy,
+        AudioDecoderStream, AudioPresentFilter, DecoderThreadHandle, PresentPolicy,
     },
     queue::QueueSender,
     utils::{InitializableThread, ThreadMetadata, channel::duration_bounded},
@@ -20,7 +20,7 @@ pub(crate) struct AudioDecoderThreadOptions<Decoder: AudioDecoder> {
     pub decoder_options: Decoder::Options,
     pub samples_sender: QueueSender<InputAudioSamples>,
     pub input_buffer_size: Duration,
-    pub present_strategy: PresentStrategy,
+    pub present_policy: PresentPolicy,
 }
 
 pub(crate) struct AudioDecoderThread<Decoder: AudioDecoder> {
@@ -45,7 +45,7 @@ where
             decoder_options,
             samples_sender,
             input_buffer_size: buffer_size,
-            present_strategy,
+            present_policy,
         } = options;
 
         let (chunk_sender, chunk_receiver) = duration_bounded(buffer_size);
@@ -55,7 +55,7 @@ where
             input_ref,
             decoder_options,
             chunk_receiver.into_iter(),
-            AudioPresentFilter::new(present_strategy),
+            AudioPresentFilter::new(present_policy),
         )?;
 
         let state = Self {

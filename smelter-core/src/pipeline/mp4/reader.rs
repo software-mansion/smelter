@@ -325,7 +325,7 @@ impl<Reader: Read + Seek + Send + 'static> TrackChunks<'_, Reader> {
 
         // When seeking in video, we start reading from the nearest sync (keyframe) sample before
         // the seek point so the decoder can build up its reference frames. Content before pts 0
-        // is dropped after decoding, see `PresentStrategy::DropOlder`.
+        // is dropped after decoding, see `PresentPolicy::StartAt`.
 
         let chunk = EncodedInputChunk {
             data: sample.bytes,
