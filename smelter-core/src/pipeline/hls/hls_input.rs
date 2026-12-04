@@ -404,9 +404,13 @@ struct DecoderTrackWriter {
     waiting_for_keyframe: bool,
     pending_discontinuity: bool,
     closed: bool,
-    /// Late packets of the current GOP, not sent yet. They wait for a packet that is not late
-    /// and may reference them; the next keyframe drops them if none came, so a GOP that is
-    /// late as a whole is never decoded.
+    /// The initial burst of a live stream can be much longer than the buffer (e.g. a playlist
+    /// with 60s of content and a 10s buffer), so most of it is late on release. Until the first
+    /// packet that is not late, GOPs that are late as a whole are skipped, so decoding them
+    /// does not delay the content that will be presented.
+    skipping_initial_burst: bool,
+    /// Late packets of the current GOP in the initial burst, not sent yet. They wait for a
+    /// packet that is not late and may reference them; the next keyframe drops them.
     held: Vec<HlsPacket>,
 
     is_live: bool,
@@ -427,6 +431,7 @@ impl DecoderTrackWriter {
             waiting_for_keyframe: true,
             pending_discontinuity: false,
             closed: false,
+            skipping_initial_burst: is_live,
             held: Vec::new(),
         }
     }
@@ -438,23 +443,23 @@ impl DecoderTrackWriter {
             return;
         }
 
-        if packet.is_key() {
-            self.held.clear();
-        }
-        if self.is_late(&packet) {
-            self.held.push(packet);
-            return;
-        }
-        for held in std::mem::take(&mut self.held) {
-            self.send_to_decoder(TrackEvent::Chunk(held));
+        if self.skipping_initial_burst {
+            if packet.is_key() {
+                self.held.clear();
+            }
+            // Live sync maps pts onto the timeline of the queue sync point. The decoder drops late
+            // content anyway (`PresentPolicy::DropLate`), which is what makes skipping it safe.
+            let is_late = packet.pts() < self.ctx.queue_ctx.sync_point.timestamp_now();
+            if is_late {
+                self.held.push(packet);
+                return;
+            }
+            self.skipping_initial_burst = false;
+            for held in std::mem::take(&mut self.held) {
+                self.send_to_decoder(TrackEvent::Chunk(held));
+            }
         }
         self.send_to_decoder(TrackEvent::Chunk(packet));
-    }
-
-    /// Live sync maps pts onto the timeline of the queue sync point. The decoder drops late
-    /// content anyway (`PresentPolicy::DropLate`), which is what makes skipping late GOPs safe.
-    fn is_late(&self, packet: &HlsPacket) -> bool {
-        self.is_live && packet.pts() < self.ctx.queue_ctx.sync_point.timestamp_now()
     }
 
     fn maybe_handle_discontinuity(&mut self) {
