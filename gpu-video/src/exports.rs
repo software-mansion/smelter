@@ -6,9 +6,12 @@ pub mod parameters {
         VideoParameters,
     };
     pub use crate::instance::VideoInstanceDescriptor;
-    pub use crate::parser::h264::{AvccPrefixLength, InputBytestreamFormatH264};
+    pub use crate::parser::h264::AvccPrefixLength;
 
-    pub type EncoderOutputParametersH264 = crate::device::EncoderOutputParameters<ProfileH264>;
+    pub type EncoderOutputParametersH264 =
+        crate::device::EncoderOutputParameters<ProfileH264, OutputBytestreamFormatH264>;
+    pub type EncoderOutputParametersH265 =
+        crate::device::EncoderOutputParameters<ProfileH265, OutputBytestreamFormatH265>;
 
     #[cfg(feature = "transcoder")]
     pub use crate::transcoder::{
@@ -106,6 +109,43 @@ pub mod parameters {
     pub enum ProfileH265 {
         Main,
     }
+
+    /// Format of the H.264 bytestream fed to the parser
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum InputBytestreamFormatH264 {
+        /// NAL units are separated by start codes (`0x000001` or `0x00000001`)
+        #[default]
+        AnnexB,
+
+        /// Each NAL unit is prefixed with its length as a 1, 2 or 4-byte big-endian integer.
+        ///
+        /// The prefix length is stored in the `lengthSizeMinusOne` field of the `AVCDecoderConfigurationRecord`
+        /// (the `avcC` box in MP4, `CodecPrivate` in Matroska, the AVC sequence header in RTMP).
+        /// In practice the prefix is almost always 4 bytes long.
+        Avcc { prefix_length: AvccPrefixLength },
+    }
+
+    /// Format of the H.264 bytestream produced by the parser
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum OutputBytestreamFormatH264 {
+        /// Each NAL unit is prefixed with a `0x00000001` start code
+        #[default]
+        AnnexB,
+
+        /// Each NAL unit is prefixed with its length as a 4-byte big-endian integer.
+        Avcc,
+    }
+
+    /// Format of the H.265 bytestream produced by the encoder
+    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum OutputBytestreamFormatH265 {
+        /// Each NAL unit is prefixed with a start code (`0x000001` or `0x00000001`)
+        #[default]
+        AnnexB,
+
+        /// Each NAL unit is prefixed with its length as a 4-byte big-endian integer.
+        Hvcc,
+    }
 }
 
 #[cfg(feature = "wgpu")]
@@ -118,7 +158,7 @@ use crate::device::{
     ColorRange, ColorSpace, DecoderParameters, EncoderOutputParameters, EncoderParametersH264,
     EncoderParametersH265, VideoDeviceBackend,
 };
-use crate::parameters::{ProfileH264, ProfileH265, RateControl};
+use crate::parameters::{EncoderOutputParametersH264, EncoderOutputParametersH265, RateControl};
 use crate::parser::h264::AccessUnit;
 use std::sync::Arc;
 
@@ -353,7 +393,7 @@ impl VideoDevice {
     pub fn encoder_output_parameters_h265_low_latency(
         &self,
         rate_control: RateControl,
-    ) -> Result<EncoderOutputParameters<ProfileH265>, VideoEncoderError> {
+    ) -> Result<EncoderOutputParametersH265, VideoEncoderError> {
         let Some(caps) = self.encode_capabilities().h265 else {
             return Err(VideoEncoderError::EncoderUnsupported);
         };
@@ -368,7 +408,7 @@ impl VideoDevice {
     pub fn encoder_output_parameters_h264_low_latency(
         &self,
         rate_control: RateControl,
-    ) -> Result<EncoderOutputParameters<ProfileH264>, VideoEncoderError> {
+    ) -> Result<EncoderOutputParametersH264, VideoEncoderError> {
         let Some(caps) = self.encode_capabilities().h264 else {
             return Err(VideoEncoderError::EncoderUnsupported);
         };
@@ -383,7 +423,7 @@ impl VideoDevice {
     pub fn encoder_output_parameters_h265_high_quality(
         &self,
         rate_control: RateControl,
-    ) -> Result<EncoderOutputParameters<ProfileH265>, VideoEncoderError> {
+    ) -> Result<EncoderOutputParametersH265, VideoEncoderError> {
         let Some(caps) = self.encode_capabilities().h265 else {
             return Err(VideoEncoderError::EncoderUnsupported);
         };
@@ -398,7 +438,7 @@ impl VideoDevice {
     pub fn encoder_output_parameters_h264_high_quality(
         &self,
         rate_control: RateControl,
-    ) -> Result<EncoderOutputParameters<ProfileH264>, VideoEncoderError> {
+    ) -> Result<EncoderOutputParametersH264, VideoEncoderError> {
         let Some(caps) = self.encode_capabilities().h264 else {
             return Err(VideoEncoderError::EncoderUnsupported);
         };
@@ -410,10 +450,10 @@ impl VideoDevice {
         ))
     }
 
-    pub fn encoder_output_parameters_low_latency<P>(
+    pub fn encoder_output_parameters_low_latency<P, F>(
         profile: P,
         rate_control: RateControl,
-    ) -> EncoderOutputParameters<P> {
+    ) -> EncoderOutputParameters<P, F> {
         EncoderOutputParameters {
             profile,
             idr_period: None,
@@ -424,13 +464,14 @@ impl VideoDevice {
             inline_stream_params: None,
             color_space: None,
             color_range: None,
+            bytestream_format: None,
         }
     }
 
-    pub fn encoder_output_parameters_high_quality<P>(
+    pub fn encoder_output_parameters_high_quality<P, F>(
         profile: P,
         rate_control: RateControl,
-    ) -> EncoderOutputParameters<P> {
+    ) -> EncoderOutputParameters<P, F> {
         EncoderOutputParameters {
             profile,
             idr_period: None,
@@ -441,6 +482,7 @@ impl VideoDevice {
             inline_stream_params: None,
             color_space: None,
             color_range: None,
+            bytestream_format: None,
         }
     }
 }

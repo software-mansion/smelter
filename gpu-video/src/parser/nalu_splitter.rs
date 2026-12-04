@@ -1,7 +1,7 @@
 mod annexb;
 mod avcc;
 
-use super::h264::InputBytestreamFormatH264;
+use crate::parameters::InputBytestreamFormatH264;
 use annexb::AnnexBSplitter;
 use avcc::AvccSplitter;
 

@@ -13,6 +13,8 @@ mod timed_value;
 pub(crate) use audio_buffer::AudioSamplesBuffer;
 pub(crate) use timed_value::TimedValue;
 
+#[cfg_attr(not(feature = "gpu-video"), expect(unused_imports))]
+pub(super) use h264_annexb_to_avcc::build_avc_decoder_config_from_params;
 pub(super) use h264_annexb_to_avcc::{annexb_to_avcc, build_avc_decoder_config};
 pub(super) use h264_au_splitter::H264AuSplitter;
 pub(super) use h264_avcc_to_annexb::{H264AvcDecoderConfig, H264AvccToAnnexB};
