@@ -1,5 +1,6 @@
 use std::{
-    sync::{Arc, Condvar, Mutex, atomic::AtomicBool, mpsc::Sender},
+    panic::AssertUnwindSafe,
+    sync::{Arc, Mutex, PoisonError, atomic::AtomicBool, mpsc::Sender},
     thread::{JoinHandle, ThreadId},
 };
 
@@ -11,36 +12,39 @@ pub(super) struct SharedState {
     pub(super) device: Arc<Device>,
     pub(super) waker: Waker,
     pub(super) requests: Mutex<Vec<Request>>,
-    pub(super) requests_changed: Condvar,
     pub(super) should_quit: AtomicBool,
-    pub(super) lost: AtomicBool,
-    pub(super) died: AtomicBool,
+    // TODO: weird that waiter thread handles that no?
     pub(super) wgpu_pinned: Mutex<Vec<Arc<Timeline>>>,
 }
 
 impl SharedState {
     pub(super) fn new(device: Arc<Device>) -> Result<Self, TaskError> {
-        todo!()
+        let waker = Waker::new(device.clone())?;
+
+        Ok(Self {
+            device,
+            waker,
+            requests: Mutex::new(Vec::new()),
+            should_quit: AtomicBool::new(false),
+            wgpu_pinned: Mutex::new(Vec::new()),
+        })
     }
 
     pub(super) fn push_request(&self, request: Request) {
-        todo!()
+        let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
+        requests.push(request);
+        self.waker.wake();
     }
 
-    pub(super) fn pin(&self, timeline: &Arc<Timeline>) {
-        todo!()
-    }
-
-    pub(super) fn is_lost(&self) -> bool {
-        todo!()
-    }
-
-    pub(super) fn mark_lost(&self) {
-        todo!()
-    }
-
-    pub(super) fn has_died(&self) -> bool {
-        todo!()
+    pub(super) fn pin(&self, timeline: Arc<Timeline>) {
+        if !timeline.mark_pinned() {
+            return;
+        }
+        let mut pinned_timelines = self
+            .wgpu_pinned
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        pinned_timelines.push(timeline);
     }
 }
 
@@ -48,6 +52,7 @@ pub(super) struct Request {
     pub(super) waits: Vec<(Arc<Timeline>, u64)>,
     pub(super) context: ExecutionContextId,
     pub(super) results: Option<TaskResults>,
+    // TODO: Why optional?
     pub(super) on_complete: Option<CompletionCallback>,
     pub(super) outcome: Result<(), ExecError>,
     pub(super) sender: Sender<Result<(), ExecError>>,
@@ -55,11 +60,34 @@ pub(super) struct Request {
 
 impl Request {
     fn is_reached(&self) -> bool {
-        todo!()
+        for (timeline, waits_for) in self.waits.iter() {
+            if timeline.completed() < *waits_for {
+                return false;
+            }
+        }
+
+        true
     }
 
-    fn finish(self, lost: bool) {
-        todo!()
+    fn finish(mut self) {
+        let callback_result = std::panic::catch_unwind(AssertUnwindSafe(move || {
+            let (Some(results), Some(on_complete)) = (self.results.take(), self.on_complete.take())
+            else {
+                return;
+            };
+            match self.outcome {
+                Ok(_) => on_complete(Ok(&results)),
+                Err(err) => on_complete(Err(err)),
+            }
+        }));
+
+        // TODO: shouldn't we resume_unwind on caller thread? Also log it?
+        let outcome = match callback_result {
+            Ok(_) => self.outcome,
+            Err(_) => Err(ExecError::CallbackPanicked),
+        };
+
+        let _ = self.sender.send(outcome);
     }
 }
 
@@ -70,15 +98,31 @@ pub(super) struct Waker {
 
 impl Waker {
     fn new(device: Arc<Device>) -> Result<Self, TaskError> {
-        todo!()
+        let wait_for = Mutex::new(1);
+        let semaphore = TimelineSemaphore::new(device, 0, Some("Waiter thread waker semaphore"))?;
+        Ok(Self {
+            wait_for,
+            semaphore,
+        })
     }
 
     pub(super) fn wait_value(&self) -> u64 {
-        todo!()
+        *self.wait_for.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(super) fn wake(&self) {
-        todo!()
+        // `wait_for` uses a mutex instead of atomic here by design.
+        // If we used AtomicU64, 2 threads would fetch_add `wait_for` value
+        // and then call signal with the `wait_for` value they fetched.
+        // Depending on which thread signals first, this could result in
+        // the semaphore being signaled in the wrong order (i.e. signaled with `2` and then `1`)
+        let mut wait_for = self.wait_for.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(err) = self.semaphore.signal(*wait_for) {
+            tracing::error!("Failed to wake the waiter thread: {err}");
+            return;
+        }
+
+        *wait_for += 1;
     }
 }
 
@@ -142,18 +186,9 @@ impl WaiterThread {
     fn wait_any(&self, heads: &[Vec<(Arc<Timeline>, u64)>]) -> Result<(), ash::vk::Result> {
         todo!()
     }
-
-    fn run_lost_mode(&self) {
-        todo!()
-    }
-
-    fn back_off(&self) {
-        todo!()
-    }
 }
 
 enum LoopState {
     Continue,
-    Lost,
     Quit,
 }
