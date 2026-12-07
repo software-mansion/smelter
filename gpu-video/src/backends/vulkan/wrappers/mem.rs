@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use ash::vk::{self, Handle};
 use vk_mem::Alloc;
@@ -250,7 +250,7 @@ fn image_usage_to_wgpu_texture_usages(usage: vk::ImageUsageFlags) -> wgpu::Textu
 pub(crate) struct Buffer {
     // TODO: should become more private
     pub(crate) buffer: vk::Buffer,
-    pub(crate) allocation: vk_mem::Allocation,
+    pub(crate) allocation: Mutex<vk_mem::Allocation>,
     allocator: Arc<Allocator>,
     transfer_direction: TransferDirection,
     pub(super) state: ResourceState,
@@ -287,7 +287,7 @@ impl Buffer {
         size: u64,
         profile: &H264DecodeProfileInfo,
     ) -> Result<Self, VulkanCommonError> {
-        let mut result = Self::new_decode(allocator, size, profile)?;
+        let result = Self::new_decode(allocator, size, profile)?;
         result.copy_data_into(data)?;
         Ok(result)
     }
@@ -331,8 +331,7 @@ impl Buffer {
         allocator: Arc<Allocator>,
         data: &[u8],
     ) -> Result<Self, VulkanCommonError> {
-        let mut result =
-            Self::new_transfer(allocator, data.len() as u64, TransferDirection::MemToGpu)?;
+        let result = Self::new_transfer(allocator, data.len() as u64, TransferDirection::MemToGpu)?;
         result.copy_data_into(data)?;
 
         Ok(result)
@@ -380,7 +379,7 @@ impl Buffer {
 
         Ok(Self {
             buffer,
-            allocation,
+            allocation: Mutex::new(allocation),
             allocator,
             transfer_direction,
             state,
@@ -401,31 +400,34 @@ impl Buffer {
     /// the buffer has to be mappable and readable.
     /// `offset + size` must not exceed the buffer allocation size.
     pub(crate) unsafe fn download_data_from_buffer_at(
-        &mut self,
+        &self,
         offset: usize,
         size: usize,
     ) -> Result<Vec<u8>, VulkanCommonError> {
+        let mut allocation = self.allocation.lock().unwrap();
+
         let output;
         unsafe {
-            let memory = self.allocator.map_memory(&mut self.allocation)?;
+            let memory = self.allocator.map_memory(&mut allocation)?;
             let memory_slice = std::slice::from_raw_parts_mut(memory.add(offset), size);
             output = memory_slice.to_vec();
-            self.allocator.unmap_memory(&mut self.allocation);
+            self.allocator.unmap_memory(&mut allocation);
         }
 
         Ok(output)
     }
 
-    fn copy_data_into(&mut self, data: &[u8]) -> Result<(), VulkanCommonError> {
+    fn copy_data_into(&self, data: &[u8]) -> Result<(), VulkanCommonError> {
         if self.transfer_direction != TransferDirection::MemToGpu {
             return Err(VulkanCommonError::UploadToImproperBuffer);
         }
 
+        let mut allocation = self.allocation.lock().unwrap();
         unsafe {
-            let mem = self.allocator.map_memory(&mut self.allocation)?;
+            let mem = self.allocator.map_memory(&mut allocation)?;
             let slice = std::slice::from_raw_parts_mut(mem.cast(), data.len());
             slice.copy_from_slice(data);
-            self.allocator.unmap_memory(&mut self.allocation);
+            self.allocator.unmap_memory(&mut allocation);
         }
 
         Ok(())
@@ -434,10 +436,11 @@ impl Buffer {
 
 impl Drop for Buffer {
     fn drop(&mut self) {
-        unsafe {
-            self.allocator
-                .destroy_buffer(self.buffer, &mut self.allocation)
-        }
+        let mut allocation = self
+            .allocation
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        unsafe { self.allocator.destroy_buffer(self.buffer, &mut allocation) }
     }
 }
 
@@ -705,6 +708,13 @@ impl Image {
 
     pub(crate) fn key(&self) -> ImageKey {
         ImageKey(self.image.as_raw())
+    }
+
+    pub(crate) fn usage(&self) -> vk::ImageUsageFlags {
+        let ResourceUsage::Image(usage) = self.state.usage else {
+            unreachable!();
+        };
+        usage
     }
 
     #[cfg_attr(not(feature = "transcoder"), allow(dead_code))]

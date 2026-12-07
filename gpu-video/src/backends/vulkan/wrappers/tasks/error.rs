@@ -112,9 +112,9 @@ pub(crate) enum TaskError {
     WrongTask,
 
     #[error("Vulkan error: {0}")]
-    Vk(#[from] vk::Result),
+    Vk(vk::Result),
     #[error("recording failed: {0}")]
-    Record(#[from] VulkanCommonError),
+    Record(VulkanCommonError),
     #[cfg(feature = "wgpu")]
     #[error("wgpu rejected the import batch: {0}")]
     Wgpu(wgpu::Error),
@@ -144,6 +144,26 @@ pub(crate) enum TaskError {
         range_size: u64,
         buffer_size: u64,
     },
+}
+
+impl From<vk::Result> for TaskError {
+    fn from(result: vk::Result) -> Self {
+        match result {
+            vk::Result::TIMEOUT => TaskError::WaitTimeout,
+            vk::Result::ERROR_DEVICE_LOST => TaskError::DeviceLost,
+            result => TaskError::Vk(result),
+        }
+    }
+}
+
+impl From<VulkanCommonError> for TaskError {
+    fn from(error: VulkanCommonError) -> Self {
+        match error {
+            VulkanCommonError::SubmissionFailed(status) => TaskError::SubmissionFailed(status),
+            VulkanCommonError::VkError(result) => TaskError::from(result),
+            error => TaskError::Record(error),
+        }
+    }
 }
 
 impl From<ExecError> for TaskError {
