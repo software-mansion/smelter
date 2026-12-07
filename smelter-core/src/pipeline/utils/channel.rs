@@ -206,6 +206,28 @@ impl<T: TimedValue> Receiver<T> {
     }
 }
 
+impl<T> Receiver<T> {
+    /// Handle that tells whether items are waiting. Keeps working after the receiver is turned
+    /// into an iterator.
+    pub fn probe(&self) -> ReceiverProbe<T> {
+        ReceiverProbe {
+            shared: self.shared.clone(),
+        }
+    }
+}
+
+/// Read-only view on the buffer of a [`Receiver`], see [`Receiver::probe`].
+pub(crate) struct ReceiverProbe<T> {
+    shared: Arc<Shared<T>>,
+}
+
+impl<T> ReceiverProbe<T> {
+    /// No item is waiting, so the next receive would block.
+    pub fn is_empty(&self) -> bool {
+        self.shared.inner.lock().unwrap().buffer.is_empty()
+    }
+}
+
 impl<T> Drop for Receiver<T> {
     fn drop(&mut self) {
         let mut guard = self.shared.inner.lock().unwrap();

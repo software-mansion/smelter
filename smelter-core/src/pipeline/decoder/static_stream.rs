@@ -5,7 +5,8 @@ use smelter_render::error::ErrorStack;
 
 use crate::pipeline::{
     decoder::{
-        AudioDecoder, DecodeOnlyFilter, DecoderStatsSender, EncodedInputEvent, VideoDecoder,
+        AudioDecoder, AudioPresentFilter, DecoderStatsSender, EncodedInputEvent, VideoDecoder,
+        VideoPresentFilter,
     },
     utils::input_sync::TrackKind,
 };
@@ -18,7 +19,7 @@ where
     Source: Iterator<Item = PipelineEvent<EncodedInputEvent>>,
 {
     decoder: Decoder,
-    decode_only_filter: DecodeOnlyFilter,
+    present_filter: VideoPresentFilter,
     stats: DecoderStatsSender,
     source: Source,
 }
@@ -32,11 +33,12 @@ where
         ctx: Arc<PipelineCtx>,
         input_ref: Ref<InputId>,
         source: Source,
+        present_filter: VideoPresentFilter,
     ) -> Result<Self, DecoderInitError> {
         let decoder = Decoder::new(&ctx, None)?;
         Ok(Self {
             decoder,
-            decode_only_filter: DecodeOnlyFilter::default(),
+            present_filter,
             stats: DecoderStatsSender::new(&ctx, input_ref, TrackKind::Video),
             source,
         })
@@ -54,14 +56,11 @@ where
         match self.source.next() {
             Some(PipelineEvent::Data(event)) => {
                 self.stats.on_event(&event);
-                self.decode_only_filter.on_event(&event);
-                let mut frames = self.decoder.decode(event);
-                frames.retain(|frame| !self.decode_only_filter.should_drop(frame.pts));
-                Some(frames)
+                let frames = self.decoder.decode(event);
+                Some(self.present_filter.filter(frames))
             }
             Some(PipelineEvent::EOS) | None => {
-                let mut frames = self.decoder.flush();
-                frames.retain(|frame| !self.decode_only_filter.should_drop(frame.pts));
+                let frames = self.present_filter.finish(self.decoder.flush());
                 match frames.is_empty() {
                     false => Some(frames),
                     true => None,
@@ -77,8 +76,7 @@ where
     Source: Iterator<Item = PipelineEvent<EncodedInputEvent>>,
 {
     decoder: Decoder,
-    /// Audio decoders do not reorder, so output of a decode-only chunk is dropped directly.
-    last_chunk_decode_only: bool,
+    present_filter: AudioPresentFilter,
     stats: DecoderStatsSender,
     source: Source,
 }
@@ -93,11 +91,12 @@ where
         input_ref: Ref<InputId>,
         options: Decoder::Options,
         source: Source,
+        present_filter: AudioPresentFilter,
     ) -> Result<Self, DecoderInitError> {
         let decoder = Decoder::new(&ctx, options)?;
         Ok(Self {
             decoder,
-            last_chunk_decode_only: false,
+            present_filter,
             stats: DecoderStatsSender::new(&ctx, input_ref, TrackKind::Audio),
             source,
         })
@@ -115,12 +114,8 @@ where
         match self.source.next() {
             Some(PipelineEvent::Data(event)) => {
                 self.stats.on_event(&event);
-                if let EncodedInputEvent::Chunk(chunk) = &event {
-                    self.last_chunk_decode_only = chunk.decode_only;
-                }
                 match self.decoder.decode(event) {
-                    Ok(_) if self.last_chunk_decode_only => Some(vec![]),
-                    Ok(samples) => Some(samples),
+                    Ok(samples) => Some(self.present_filter.filter(samples)),
                     Err(err) => {
                         warn!(
                             "Audio decoder error: {}",
@@ -131,8 +126,8 @@ where
                 }
             }
             Some(PipelineEvent::EOS) | None => {
-                let samples = self.decoder.flush();
-                match samples.is_empty() || self.last_chunk_decode_only {
+                let samples = self.present_filter.filter(self.decoder.flush());
+                match samples.is_empty() {
                     false => Some(samples),
                     true => None,
                 }

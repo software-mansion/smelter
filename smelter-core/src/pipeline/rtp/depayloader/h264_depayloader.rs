@@ -127,7 +127,6 @@ impl Depayloader for H264Depayloader {
                 pts: packet.timestamp,
                 dts: None,
                 kind: MediaKind::Video(VideoCodec::H264),
-                decode_only: false,
             }));
         }
         // Marker is the last packet of an access unit, even if its data was dropped.

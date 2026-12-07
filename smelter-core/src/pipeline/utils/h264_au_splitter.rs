@@ -89,10 +89,6 @@ impl H264AuSplitter {
                 pts,
                 dts: None,
                 kind: MediaKind::Video(VideoCodec::H264),
-                // Decode-only frames are dropped by `DecodeOnlyFilter` in the decoder stream, based
-                // on the pts of the input chunks. Chunks from here only go to the decoder, which
-                // ignores this flag.
-                decode_only: false,
             }));
         }
 
@@ -255,7 +251,8 @@ impl H264AuSplitter {
         //   //   - that picture sets `recovery_pts` to its pts.
         //   // In the decoder, output with pts lower than `recovery_pts` is hidden too. That covers
         //   // leading pictures of an open GOP and partially refreshed pictures of an intra
-        //   // refresh. `DecodeOnlyFilter` can't do it, it runs before the splitter.
+        //   // refresh. `VideoPresentFilter` can't do it, its threshold is fixed when the decoder
+        //   // is spawned.
 
         // Fallback until recovery point SEI is supported, e.g. an open GOP keyframe or the first
         // frame after a discontinuity. Frames after it can still reference lost frames before it.
