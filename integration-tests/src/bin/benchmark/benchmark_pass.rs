@@ -339,7 +339,9 @@ impl SingleBenchmarkPass {
     }
 
     /// Measures how far the output falls behind real time (lag). The output fails as soon as the
-    /// lag exceeds `MAX_LAG`, and passes if it stays within it for the whole `check_duration`.
+    /// lag exceeds `MAX_LAG`. After `check_duration` it passes only if the lag is within
+    /// `MAX_FINAL_LAG`, so an output that is slowly falling behind fails even if it never reached
+    /// `MAX_LAG`.
     fn listen_on_output(
         &self,
         start_time: Instant,
@@ -348,6 +350,7 @@ impl SingleBenchmarkPass {
         aborted: Arc<AtomicBool>,
     ) -> thread::JoinHandle<bool> {
         const MAX_LAG: Duration = Duration::from_secs(1);
+        const MAX_FINAL_LAG: Duration = Duration::from_millis(250);
 
         let warm_up_time = self.warm_up_time;
         debug!("start listening for output frames");
@@ -393,6 +396,10 @@ impl SingleBenchmarkPass {
                     return false;
                 }
                 if measure_start.elapsed() >= check_duration {
+                    if lag > MAX_FINAL_LAG {
+                        info!("output {lag:?} behind real time at the end of the check");
+                        return false;
+                    }
                     debug!(?lag, "output kept up for {check_duration:?}");
                     return true;
                 }
