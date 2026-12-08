@@ -167,6 +167,8 @@ struct WaiterThread {
 impl WaiterThread {
     fn run(self) {
         loop {
+            let waker_value = self.shared.waker.wait_value();
+
             if let Err(err) = self.refresh_counters() {
                 tracing::error!("Failed to refresh counters: {err}");
                 break;
@@ -174,14 +176,13 @@ impl WaiterThread {
             if self.finish_ready_requests() {
                 continue;
             }
-
-            let waits = self.prepare_waits();
-            if let Err(err) = self.wait_any(&waits) {
-                tracing::error!("Failed wait for semaphores: {err}");
+            if self.should_quit() {
                 break;
             }
 
-            if self.should_quit() {
+            let waits = self.prepare_waits();
+            if let Err(err) = self.wait_any(waker_value, &waits) {
+                tracing::error!("Failed wait for semaphores: {err}");
                 break;
             }
         }
@@ -230,9 +231,13 @@ impl WaiterThread {
         any_finished
     }
 
-    fn wait_any(&self, waits: &[(Arc<Timeline>, u64)]) -> Result<(), ash::vk::Result> {
+    fn wait_any(
+        &self,
+        waker_value: u64,
+        waits: &[(Arc<Timeline>, u64)],
+    ) -> Result<(), ash::vk::Result> {
         let mut semaphores = vec![self.shared.waker.semaphore.semaphore];
-        let mut values = vec![self.shared.waker.wait_value()];
+        let mut values = vec![waker_value];
         for (timeline, wait_for) in waits.iter() {
             semaphores.push(timeline.semaphore.semaphore);
             values.push(*wait_for);
