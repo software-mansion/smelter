@@ -1,0 +1,743 @@
+[
+  {
+    "id": "single_video_n_to_n - encoder: VulkanH264 - decoder: VulkanH264 - input: bbb_mp4_1080p30fps - output: Res2160p",
+    "config": {
+      "input_count": "1",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res2160p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    },
+    "duration_secs": 301.52723984,
+    "short_check_config": {
+      "input_count": "1",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res2160p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    }
+  },
+  {
+    "id": "single_video_n_to_n - encoder: VulkanH264 - decoder: VulkanH264 - input: bbb_mp4_2160p30fps - output: Res2160p",
+    "config": {
+      "input_count": "1",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res2160p",
+      "input_file": "bbb_mp4_2160p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    },
+    "duration_secs": 301.149165622,
+    "short_check_config": {
+      "input_count": "1",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res2160p",
+      "input_file": "bbb_mp4_2160p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    }
+  },
+  {
+    "id": "two_video_2n_to_n - encoder: VulkanH264 - decoder: VulkanH264 - input: bbb_mp4_1080p30fps - output: Res2160p",
+    "config": {
+      "input_count": "2",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res2160p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    },
+    "duration_secs": 304.875385359,
+    "short_check_config": {
+      "input_count": "2",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res2160p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    }
+  },
+  {
+    "id": "two_video_2n_to_n - encoder: VulkanH264 - decoder: VulkanH264 - input: bbb_mp4_2160p30fps - output: Res2160p",
+    "config": {
+      "input_count": "2",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res2160p",
+      "input_file": "bbb_mp4_2160p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    },
+    "duration_secs": 304.748523446,
+    "short_check_config": {
+      "input_count": "2",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res2160p",
+      "input_file": "bbb_mp4_2160p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    }
+  },
+  {
+    "id": "four_video_4n_to_n - encoder: VulkanH264 - decoder: VulkanH264 - input: bbb_mp4_1080p30fps - output: Res2160p",
+    "config": {
+      "input_count": "4",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res2160p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    },
+    "duration_secs": 310.142158732,
+    "short_check_config": {
+      "input_count": "4",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res2160p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    }
+  },
+  {
+    "id": "four_video_4n_to_n - encoder: VulkanH264 - decoder: VulkanH264 - input: bbb_mp4_2160p30fps - output: Res2160p",
+    "config": {
+      "input_count": "4",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res2160p",
+      "input_file": "bbb_mp4_2160p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    },
+    "duration_secs": 305.252810499,
+    "short_check_config": {
+      "input_count": "4",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res2160p",
+      "input_file": "bbb_mp4_2160p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    }
+  },
+  {
+    "id": "single_video_n_to_n - encoder: VulkanH264 - decoder: VulkanH264 - input: bbb_mp4_1080p30fps - output: Res1440p",
+    "config": {
+      "input_count": "3",
+      "output_count": "3",
+      "framerate": "30",
+      "output_resolution": "Res1440p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    },
+    "duration_secs": 353.359133535,
+    "short_check_config": {
+      "input_count": "3",
+      "output_count": "3",
+      "framerate": "30",
+      "output_resolution": "Res1440p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    }
+  },
+  {
+    "id": "two_video_2n_to_n - encoder: VulkanH264 - decoder: VulkanH264 - input: bbb_mp4_1080p30fps - output: Res1440p",
+    "config": {
+      "input_count": "6",
+      "output_count": "3",
+      "framerate": "30",
+      "output_resolution": "Res1440p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    },
+    "duration_secs": 411.460923908,
+    "short_check_config": {
+      "input_count": "8",
+      "output_count": "4",
+      "framerate": "30",
+      "output_resolution": "Res1440p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    }
+  },
+  {
+    "id": "four_video_4n_to_n - encoder: VulkanH264 - decoder: VulkanH264 - input: bbb_mp4_1080p30fps - output: Res1440p",
+    "config": {
+      "input_count": "12",
+      "output_count": "3",
+      "framerate": "30",
+      "output_resolution": "Res1440p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    },
+    "duration_secs": 365.015763052,
+    "short_check_config": {
+      "input_count": "12",
+      "output_count": "3",
+      "framerate": "30",
+      "output_resolution": "Res1440p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    }
+  },
+  {
+    "id": "single_video_n_to_n - encoder: VulkanH264 - decoder: VulkanH264 - input: bbb_mp4_720p24fps - output: Res1080p",
+    "config": {
+      "input_count": "6",
+      "output_count": "6",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    },
+    "duration_secs": 398.700740688,
+    "short_check_config": {
+      "input_count": "6",
+      "output_count": "6",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    }
+  },
+  {
+    "id": "two_video_2n_to_n - encoder: VulkanH264 - decoder: VulkanH264 - input: bbb_mp4_720p24fps - output: Res1080p",
+    "config": {
+      "input_count": "12",
+      "output_count": "6",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    },
+    "duration_secs": 421.777340017,
+    "short_check_config": {
+      "input_count": "14",
+      "output_count": "7",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    }
+  },
+  {
+    "id": "four_video_4n_to_n - encoder: VulkanH264 - decoder: VulkanH264 - input: bbb_mp4_720p24fps - output: Res1080p",
+    "config": {
+      "input_count": "24",
+      "output_count": "6",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    },
+    "duration_secs": 428.834655663,
+    "short_check_config": {
+      "input_count": "24",
+      "output_count": "6",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    }
+  },
+  {
+    "id": "single_video_n_to_n - encoder: VulkanH264 - decoder: VulkanH264 - input: bbb_mp4_1080p30fps - output: Res1080p",
+    "config": {
+      "input_count": "6",
+      "output_count": "6",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    },
+    "duration_secs": 403.598990664,
+    "short_check_config": {
+      "input_count": "6",
+      "output_count": "6",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    }
+  },
+  {
+    "id": "two_video_2n_to_n - encoder: VulkanH264 - decoder: VulkanH264 - input: bbb_mp4_1080p30fps - output: Res1080p",
+    "config": {
+      "input_count": "12",
+      "output_count": "6",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    },
+    "duration_secs": 431.542620741,
+    "short_check_config": {
+      "input_count": "14",
+      "output_count": "7",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    }
+  },
+  {
+    "id": "four_video_4n_to_n - encoder: VulkanH264 - decoder: VulkanH264 - input: bbb_mp4_1080p30fps - output: Res1080p",
+    "config": {
+      "input_count": "24",
+      "output_count": "6",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    },
+    "duration_secs": 413.67381453,
+    "short_check_config": {
+      "input_count": "24",
+      "output_count": "6",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    }
+  },
+  {
+    "id": "single_video_n_to_n - encoder: VulkanH264 - decoder: VulkanH264 - input: bbb_mp4_720p24fps - output: Res720p",
+    "config": {
+      "input_count": "15",
+      "output_count": "15",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    },
+    "duration_secs": 407.888228562,
+    "short_check_config": {
+      "input_count": "15",
+      "output_count": "15",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    }
+  },
+  {
+    "id": "two_video_2n_to_n - encoder: VulkanH264 - decoder: VulkanH264 - input: bbb_mp4_720p24fps - output: Res720p",
+    "config": {
+      "input_count": "30",
+      "output_count": "15",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    },
+    "duration_secs": 435.316971512,
+    "short_check_config": {
+      "input_count": "30",
+      "output_count": "15",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    }
+  },
+  {
+    "id": "four_video_4n_to_n - encoder: VulkanH264 - decoder: VulkanH264 - input: bbb_mp4_720p24fps - output: Res720p",
+    "config": {
+      "input_count": "48",
+      "output_count": "12",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    },
+    "duration_secs": 463.067738396,
+    "short_check_config": {
+      "input_count": "52",
+      "output_count": "13",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "VulkanH264",
+      "decoder": "VulkanH264"
+    }
+  },
+  {
+    "id": "single_video_n_to_n - encoder: FfmpegH264(Ultrafast) - decoder: FfmpegH264 - input: bbb_mp4_1080p30fps - output: Res1080p",
+    "config": {
+      "input_count": "3",
+      "output_count": "3",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "FfmpegH264(Ultrafast)",
+      "decoder": "FfmpegH264"
+    },
+    "duration_secs": 317.319572732,
+    "short_check_config": {
+      "input_count": "2",
+      "output_count": "2",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "FfmpegH264(Ultrafast)",
+      "decoder": "FfmpegH264"
+    }
+  },
+  {
+    "id": "single_video_n_to_n - encoder: FfmpegH264(Veryfast) - decoder: FfmpegH264 - input: bbb_mp4_1080p30fps - output: Res1080p",
+    "config": {
+      "input_count": "1",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "FfmpegH264(Veryfast)",
+      "decoder": "FfmpegH264"
+    },
+    "duration_secs": 294.963089587,
+    "short_check_config": {
+      "input_count": "1",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "FfmpegH264(Veryfast)",
+      "decoder": "FfmpegH264"
+    }
+  },
+  {
+    "id": "single_video_n_to_n - encoder: FfmpegH264(Fast) - decoder: FfmpegH264 - input: bbb_mp4_1080p30fps - output: Res1080p",
+    "config": null,
+    "duration_secs": 12.760959178
+  },
+  {
+    "id": "two_video_2n_to_n - encoder: FfmpegH264(Ultrafast) - decoder: FfmpegH264 - input: bbb_mp4_1080p30fps - output: Res1080p",
+    "config": {
+      "input_count": "4",
+      "output_count": "2",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "FfmpegH264(Ultrafast)",
+      "decoder": "FfmpegH264"
+    },
+    "duration_secs": 323.620840987,
+    "short_check_config": {
+      "input_count": "4",
+      "output_count": "2",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "FfmpegH264(Ultrafast)",
+      "decoder": "FfmpegH264"
+    }
+  },
+  {
+    "id": "two_video_2n_to_n - encoder: FfmpegH264(Veryfast) - decoder: FfmpegH264 - input: bbb_mp4_1080p30fps - output: Res1080p",
+    "config": {
+      "input_count": "2",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "FfmpegH264(Veryfast)",
+      "decoder": "FfmpegH264"
+    },
+    "duration_secs": 298.666910658,
+    "short_check_config": {
+      "input_count": "2",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "FfmpegH264(Veryfast)",
+      "decoder": "FfmpegH264"
+    }
+  },
+  {
+    "id": "two_video_2n_to_n - encoder: FfmpegH264(Fast) - decoder: FfmpegH264 - input: bbb_mp4_1080p30fps - output: Res1080p",
+    "config": null,
+    "duration_secs": 18.825215882
+  },
+  {
+    "id": "four_video_4n_to_n - encoder: FfmpegH264(Ultrafast) - decoder: FfmpegH264 - input: bbb_mp4_1080p30fps - output: Res1080p",
+    "config": {
+      "input_count": "4",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "FfmpegH264(Ultrafast)",
+      "decoder": "FfmpegH264"
+    },
+    "duration_secs": 303.695969997,
+    "short_check_config": {
+      "input_count": "4",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "FfmpegH264(Ultrafast)",
+      "decoder": "FfmpegH264"
+    }
+  },
+  {
+    "id": "four_video_4n_to_n - encoder: FfmpegH264(Veryfast) - decoder: FfmpegH264 - input: bbb_mp4_1080p30fps - output: Res1080p",
+    "config": {
+      "input_count": "4",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "FfmpegH264(Veryfast)",
+      "decoder": "FfmpegH264"
+    },
+    "duration_secs": 302.559420272,
+    "short_check_config": {
+      "input_count": "4",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res1080p",
+      "input_file": "bbb_mp4_1080p30fps",
+      "encoder": "FfmpegH264(Veryfast)",
+      "decoder": "FfmpegH264"
+    }
+  },
+  {
+    "id": "four_video_4n_to_n - encoder: FfmpegH264(Fast) - decoder: FfmpegH264 - input: bbb_mp4_1080p30fps - output: Res1080p",
+    "config": null,
+    "duration_secs": 13.000995981
+  },
+  {
+    "id": "single_video_n_to_n - encoder: FfmpegH264(Ultrafast) - decoder: FfmpegH264 - input: bbb_mp4_720p24fps - output: Res720p",
+    "config": {
+      "input_count": "6",
+      "output_count": "6",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "FfmpegH264(Ultrafast)",
+      "decoder": "FfmpegH264"
+    },
+    "duration_secs": 364.47016175,
+    "short_check_config": {
+      "input_count": "6",
+      "output_count": "6",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "FfmpegH264(Ultrafast)",
+      "decoder": "FfmpegH264"
+    }
+  },
+  {
+    "id": "single_video_n_to_n - encoder: FfmpegH264(Veryfast) - decoder: FfmpegH264 - input: bbb_mp4_720p24fps - output: Res720p",
+    "config": {
+      "input_count": "4",
+      "output_count": "4",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "FfmpegH264(Veryfast)",
+      "decoder": "FfmpegH264"
+    },
+    "duration_secs": 333.388106334,
+    "short_check_config": {
+      "input_count": "4",
+      "output_count": "4",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "FfmpegH264(Veryfast)",
+      "decoder": "FfmpegH264"
+    }
+  },
+  {
+    "id": "single_video_n_to_n - encoder: FfmpegH264(Fast) - decoder: FfmpegH264 - input: bbb_mp4_720p24fps - output: Res720p",
+    "config": {
+      "input_count": "1",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "FfmpegH264(Fast)",
+      "decoder": "FfmpegH264"
+    },
+    "duration_secs": 290.970811605,
+    "short_check_config": {
+      "input_count": "1",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "FfmpegH264(Fast)",
+      "decoder": "FfmpegH264"
+    }
+  },
+  {
+    "id": "two_video_2n_to_n - encoder: FfmpegH264(Ultrafast) - decoder: FfmpegH264 - input: bbb_mp4_720p24fps - output: Res720p",
+    "config": {
+      "input_count": "10",
+      "output_count": "5",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "FfmpegH264(Ultrafast)",
+      "decoder": "FfmpegH264"
+    },
+    "duration_secs": 342.416990177,
+    "short_check_config": {
+      "input_count": "10",
+      "output_count": "5",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "FfmpegH264(Ultrafast)",
+      "decoder": "FfmpegH264"
+    }
+  },
+  {
+    "id": "two_video_2n_to_n - encoder: FfmpegH264(Veryfast) - decoder: FfmpegH264 - input: bbb_mp4_720p24fps - output: Res720p",
+    "config": {
+      "input_count": "6",
+      "output_count": "3",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "FfmpegH264(Veryfast)",
+      "decoder": "FfmpegH264"
+    },
+    "duration_secs": 311.762596327,
+    "short_check_config": {
+      "input_count": "6",
+      "output_count": "3",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "FfmpegH264(Veryfast)",
+      "decoder": "FfmpegH264"
+    }
+  },
+  {
+    "id": "two_video_2n_to_n - encoder: FfmpegH264(Fast) - decoder: FfmpegH264 - input: bbb_mp4_720p24fps - output: Res720p",
+    "config": {
+      "input_count": "4",
+      "output_count": "2",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "FfmpegH264(Fast)",
+      "decoder": "FfmpegH264"
+    },
+    "duration_secs": 314.364825593,
+    "short_check_config": {
+      "input_count": "4",
+      "output_count": "2",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "FfmpegH264(Fast)",
+      "decoder": "FfmpegH264"
+    }
+  },
+  {
+    "id": "four_video_4n_to_n - encoder: FfmpegH264(Ultrafast) - decoder: FfmpegH264 - input: bbb_mp4_720p24fps - output: Res720p",
+    "config": {
+      "input_count": "12",
+      "output_count": "3",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "FfmpegH264(Ultrafast)",
+      "decoder": "FfmpegH264"
+    },
+    "duration_secs": 330.08135023,
+    "short_check_config": {
+      "input_count": "12",
+      "output_count": "3",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "FfmpegH264(Ultrafast)",
+      "decoder": "FfmpegH264"
+    }
+  },
+  {
+    "id": "four_video_4n_to_n - encoder: FfmpegH264(Veryfast) - decoder: FfmpegH264 - input: bbb_mp4_720p24fps - output: Res720p",
+    "config": {
+      "input_count": "8",
+      "output_count": "2",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "FfmpegH264(Veryfast)",
+      "decoder": "FfmpegH264"
+    },
+    "duration_secs": 329.141362429,
+    "short_check_config": {
+      "input_count": "8",
+      "output_count": "2",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "FfmpegH264(Veryfast)",
+      "decoder": "FfmpegH264"
+    }
+  },
+  {
+    "id": "four_video_4n_to_n - encoder: FfmpegH264(Fast) - decoder: FfmpegH264 - input: bbb_mp4_720p24fps - output: Res720p",
+    "config": {
+      "input_count": "4",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "FfmpegH264(Fast)",
+      "decoder": "FfmpegH264"
+    },
+    "duration_secs": 297.556837064,
+    "short_check_config": {
+      "input_count": "4",
+      "output_count": "1",
+      "framerate": "30",
+      "output_resolution": "Res720p",
+      "input_file": "bbb_mp4_720p24fps",
+      "encoder": "FfmpegH264(Fast)",
+      "decoder": "FfmpegH264"
+    }
+  }
+]
