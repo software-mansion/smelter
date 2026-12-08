@@ -40,7 +40,7 @@ pub struct BenchmarkResult {
 /// Duration of a single run while searching for the max value.
 const SHORT_CHECK_DURATION: Duration = Duration::from_secs(10);
 /// Duration of a single confirmation run.
-const CONFIRM_DURATION: Duration = Duration::from_secs(300);
+const CONFIRM_DURATION: Duration = Duration::from_secs(120);
 /// How many consecutive long runs have to pass to confirm a value.
 const CONFIRM_RUNS: u32 = 2;
 /// How far above the first value that failed the short checks the confirmation starts.
