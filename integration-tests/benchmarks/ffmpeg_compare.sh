@@ -17,9 +17,6 @@
 # at native rate (-re), so speed stays at ~1.0x as long as the machine keeps up and drops below
 # 1.0x when it does not.
 #
-# ffmpeg's own `speed=` is averaged since process start, so startup drags it down. Instead the
-# status line shows speed measured after the first --warmup seconds, and over the last 5s.
-#
 # Examples:
 #   ./ffmpeg_compare.sh                                  # 1 input -> 1 output, 1080p, ultrafast
 #   ./ffmpeg_compare.sh -l 4 -o 2 -s 720p -r 720p        # 8 inputs -> 2 outputs (4 tiles each)
@@ -36,7 +33,6 @@ LAYOUT=1
 OUTPUTS=1
 PRESET="ultrafast"
 DURATION=60
-WARMUP=10
 FPS=30
 REALTIME=0
 AUDIO=1
@@ -58,7 +54,6 @@ Usage: $(basename "$0") [options]
   -o, --outputs M         Number of outputs, total inputs = N * M      (default: $OUTPUTS)
   -p, --preset PRESET     libx264 preset: ultrafast | veryfast | fast   (default: $PRESET)
   -t, --duration SEC      Duration of each output in seconds, inputs loop (default: $DURATION)
-  -w, --warmup SEC        Seconds excluded from the steady speed       (default: $WARMUP)
       --fps FPS           Output framerate                              (default: $FPS)
       --realtime          Read inputs at native rate (-re) instead of as fast as possible
       --no-audio          Skip audio decoding/mixing/encoding
@@ -78,7 +73,6 @@ while [[ $# -gt 0 ]]; do
     -o|--outputs) OUTPUTS="$2"; shift 2 ;;
     -p|--preset) PRESET="$2"; shift 2 ;;
     -t|--duration) DURATION="$2"; shift 2 ;;
-    -w|--warmup) WARMUP="$2"; shift 2 ;;
     --fps) FPS="$2"; shift 2 ;;
     --realtime) REALTIME=1; shift ;;
     --no-audio) AUDIO=0; shift ;;
@@ -136,7 +130,7 @@ GRAY="0x808080"
 TOTAL_INPUTS=$(( LAYOUT * OUTPUTS ))
 KEYINT=$(( FPS * 5 ))
 
-ARGS=(-hide_banner -y -nostats -loglevel warning -progress pipe:1 -stats_period 0.5)
+ARGS=(-hide_banner -y -loglevel warning -stats)
 for ((i = 0; i < TOTAL_INPUTS; i++)); do
   (( REALTIME )) && ARGS+=(-re)
   ARGS+=(-stream_loop -1 -i "$INPUT_PATH")
@@ -203,7 +197,7 @@ echo "CPU:     $(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2 |
 echo "Input:   $INPUT_FILE x $TOTAL_INPUTS"
 echo "Output:  ${WIDTH}x${HEIGHT}@${FPS} x $OUTPUTS, ${LAYOUT} tile(s) each (${COLS}x${ROWS} grid)"
 echo "Encoder: libx264 preset=$PRESET, audio=$([[ $AUDIO == 1 ]] && echo aac || echo off)"
-echo "Mode:    $([[ $REALTIME == 1 ]] && echo 'realtime (-re)' || echo 'as fast as possible'), ${DURATION}s (warmup ${WARMUP}s)"
+echo "Mode:    $([[ $REALTIME == 1 ]] && echo 'realtime (-re)' || echo 'as fast as possible'), ${DURATION}s"
 if (( NULL_OUTPUT )); then
   echo "Files:   discarded (--null)"
 else
@@ -219,47 +213,7 @@ if (( DRY_RUN )); then
   exit 0
 fi
 
-if (( WARMUP >= DURATION )); then
-  echo "Warning: warmup (${WARMUP}s) >= duration (${DURATION}s), steady speed won't be measured" >&2
-fi
-
-# Reads `-progress` blocks from ffmpeg (each terminated by `progress=...`), timestamps them and
-# prints: speed since start (what ffmpeg shows), speed after warmup, speed over the last 5s.
-monitor_progress() {
-  while IFS= read -r line; do
-    echo "$EPOCHREALTIME $line"
-  done | awk -v start="$1" -v warmup="$WARMUP" '
-    function line(final) {
-      printf "\rout=%6.1fs wall=%6.1fs | since start %5.2fx | last 5s %5.2fx | after warmup %s   ",
-        out, wall, (wall > 0 ? out / wall : 0), recent,
-        (steady_set ? sprintf("%5.2fx", steady) : "(warming up)") > "/dev/stderr"
-      fflush("/dev/stderr")
-    }
-    {
-      split($2, kv, "=")
-      if (kv[1] == "out_time_us" && kv[2] ~ /^[0-9]+$/) out = kv[2] / 1e6
-      if (kv[1] != "progress") next
-      wall = $1 - start
-      n++; W[n] = wall; T[n] = out
-      while (j < n && W[j + 1] < wall - 5) j++
-      k = (j > 0 ? j : 1)
-      recent = (wall - W[k] > 0 ? (out - T[k]) / (wall - W[k]) : 0)
-      if (!w0_set && wall >= warmup) { w0 = wall; t0 = out; w0_set = 1 }
-      if (w0_set && wall - w0 >= 1) { steady = (out - t0) / (wall - w0); steady_set = 1 }
-      line()
-      if (kv[2] == "end") {
-        printf "\n\nProcessed %.1fs of output in %.1fs wall time\n", out, wall
-        printf "  since start (incl. startup): %.2fx\n", (wall > 0 ? out / wall : 0)
-        if (steady_set)
-          printf "  after %ss warmup:            %.2fx   <- use this\n", warmup, steady
-        else
-          printf "  run ended before warmup finished, steady speed not measured\n"
-      }
-    }'
-}
-
-START=$EPOCHREALTIME
-ffmpeg "${ARGS[@]}" | monitor_progress "$START"
+ffmpeg "${ARGS[@]}"
 echo
 if (( ! NULL_OUTPUT )); then
   echo "Output files:"
