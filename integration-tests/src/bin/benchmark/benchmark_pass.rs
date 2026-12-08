@@ -3,7 +3,10 @@ use crossbeam_channel::{Receiver, Sender, TryRecvError};
 use std::{
     fmt,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -19,7 +22,7 @@ use smelter_render::{
     InputId, OutputId, RendererId, RendererSpec, RenderingMode, YuvPlanes,
     scene::{Component, Scene},
 };
-use tracing::debug;
+use tracing::{debug, info};
 
 use crate::{
     args::{EncoderPreset, Resolution},
@@ -103,7 +106,9 @@ pub struct SingleBenchmarkPass {
 }
 
 impl SingleBenchmarkPass {
-    pub fn run(&self, ctx: GraphicsContext) -> Result<bool> {
+    /// Runs the pipeline for `check_duration` (after warm up). See `listen_on_output` for the
+    /// pass condition.
+    pub fn run(&self, ctx: GraphicsContext, check_duration: Duration) -> Result<bool> {
         let pipeline = Pipeline::new(benchmark_pipeline_options(
             self.framerate,
             ctx,
@@ -168,9 +173,13 @@ impl SingleBenchmarkPass {
             .collect::<Result<Vec<_>>>()?;
 
         let start_time = Instant::now();
+        // Set when one output fails, so the other outputs stop as well.
+        let aborted = Arc::new(AtomicBool::new(false));
         let output_threads: Vec<_> = receivers
             .into_iter()
-            .map(|receiver| self.listen_on_output(start_time, receiver))
+            .map(|receiver| {
+                self.listen_on_output(start_time, receiver, check_duration, aborted.clone())
+            })
             .collect();
 
         debug!("waiting for results");
@@ -329,11 +338,17 @@ impl SingleBenchmarkPass {
         Ok(input.video.unwrap())
     }
 
+    /// Measures how far the output falls behind real time (lag). The output fails as soon as the
+    /// lag exceeds `MAX_LAG`, and passes if it stays within it for the whole `check_duration`.
     fn listen_on_output(
         &self,
         start_time: Instant,
         receiver: Box<dyn DurationReceiver + Send>,
+        check_duration: Duration,
+        aborted: Arc<AtomicBool>,
     ) -> thread::JoinHandle<bool> {
+        const MAX_LAG: Duration = Duration::from_secs(1);
+
         let warm_up_time = self.warm_up_time;
         debug!("start listening for output frames");
         thread::spawn(move || {
@@ -344,67 +359,43 @@ impl SingleBenchmarkPass {
                 }
             }
 
-            const FIRST_CHECK: Timestamp = Timestamp::from_secs(6);
-            const SECOND_CHECK: Timestamp = Timestamp::from_secs(12);
-            const LAST_CHECK: Timestamp = Timestamp::from_secs(30);
-
             debug!("start drain in measure mode");
-            let mut max_pts: Timestamp = Timestamp::ZERO;
-            let mut min_pts: Timestamp = Timestamp::MAX;
-            let receive_fn = move |min_pts: &mut Timestamp, max_pts: &mut Timestamp| match receiver
-                .try_receive()
-            {
-                Err(TryRecvError::Empty) => {
-                    thread::sleep(Duration::from_millis(10));
+            let measure_start = Instant::now();
+            // Arrival time and pts of the first frame received after warm up. Lag is measured
+            // relative to it, so constant pipeline latency does not count as lag.
+            let mut first_frame: Option<(Instant, Timestamp)> = None;
+            let mut max_pts = Timestamp::ZERO;
+            loop {
+                match receiver.try_receive() {
+                    Ok(pts) => {
+                        first_frame.get_or_insert((Instant::now(), pts));
+                        max_pts = Timestamp::max(max_pts, pts);
+                    }
+                    Err(TryRecvError::Empty) => thread::sleep(Duration::from_millis(10)),
+                    Err(TryRecvError::Disconnected) => panic!(),
                 }
-                Err(TryRecvError::Disconnected) => panic!(),
-                Ok(pts) => {
-                    *max_pts = (*max_pts).max(pts);
-                    *min_pts = (*min_pts).min(pts);
+                if aborted.load(Ordering::Relaxed) {
+                    return false;
                 }
-            };
 
-            // First check after 6 second
-            while start_time.timestamp_now() < FIRST_CHECK + warm_up_time {
-                receive_fn(&mut min_pts, &mut max_pts)
-            }
-            let measured_time = max_pts - min_pts;
-            if measured_time < FIRST_CHECK - Duration::from_millis(1200) {
-                debug!("FAIL first check - {:?}", measured_time);
-                return false;
-            } else if measured_time > FIRST_CHECK - Duration::from_millis(50) {
-                debug!("PASS first check - {:?}", measured_time);
-                return true;
-            } else {
-                debug!("continue check - {:?}", measured_time);
-            }
-
-            // Second check after 12 second
-            while start_time.timestamp_now() < SECOND_CHECK + warm_up_time {
-                receive_fn(&mut min_pts, &mut max_pts)
-            }
-            let measured_time = max_pts - min_pts;
-            if measured_time < SECOND_CHECK - Duration::from_millis(800) {
-                debug!("FAIL second check - {:?}", measured_time);
-                return false;
-            } else if measured_time > SECOND_CHECK - Duration::from_millis(100) {
-                debug!("PASS second check - {:?}", measured_time);
-                return true;
-            } else {
-                debug!("continue check - {:?}", measured_time);
-            }
-
-            // Last check
-            while start_time.timestamp_now() < LAST_CHECK + warm_up_time {
-                receive_fn(&mut min_pts, &mut max_pts)
-            }
-            let measured_time = max_pts - min_pts;
-            if measured_time > LAST_CHECK - Duration::from_millis(800) {
-                debug!("PASS last check - {:?}", measured_time);
-                true
-            } else {
-                debug!("FAIL last check - {:?}", measured_time);
-                false
+                let lag = match first_frame {
+                    Some((arrival, first_pts)) => arrival
+                        .elapsed()
+                        .saturating_sub((max_pts - first_pts).to_duration_saturating()),
+                    None => measure_start.elapsed(),
+                };
+                if lag > MAX_LAG {
+                    info!(
+                        "output {lag:?} behind real time after {:?}",
+                        measure_start.elapsed()
+                    );
+                    aborted.store(true, Ordering::Relaxed);
+                    return false;
+                }
+                if measure_start.elapsed() >= check_duration {
+                    debug!(?lag, "output kept up for {check_duration:?}");
+                    return true;
+                }
             }
         })
     }
