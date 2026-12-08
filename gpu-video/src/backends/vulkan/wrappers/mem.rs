@@ -135,8 +135,34 @@ impl<'a> EncodeInputImagePool<'a> {
             self.layout_tracker.clone(),
         )?;
 
+        let image = Arc::new(image);
+
+        let mut view_usage_create_info = vk::ImageViewUsageCreateInfo::default()
+            .usage(vk::ImageUsageFlags::VIDEO_ENCODE_SRC_KHR);
+
+        let view_create_info = vk::ImageViewCreateInfo::default()
+            .image(image.image)
+            .view_type(vk::ImageViewType::TYPE_2D)
+            .format(vk::Format::G8_B8R8_2PLANE_420_UNORM)
+            .components(vk::ComponentMapping::default())
+            .subresource_range(vk::ImageSubresourceRange {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                level_count: 1,
+                base_mip_level: 0,
+                layer_count: 1,
+                base_array_layer: 0,
+            })
+            .push_next(&mut view_usage_create_info);
+
+        let view = Arc::new(ImageView::new(
+            self.encoding_device.vulkan_device.device.clone(),
+            image.clone(),
+            &view_create_info,
+        )?);
+
         Ok(EncodeInputImage {
-            image: Arc::new(image),
+            image,
+            view,
             pool_freelist: Arc::downgrade(&self.freelist),
         })
     }
@@ -204,6 +230,7 @@ impl<'a> EncodeInputImagePool<'a> {
 
 pub(crate) struct EncodeInputImage {
     pub(crate) image: Arc<Image>,
+    pub(crate) view: Arc<ImageView>,
     pool_freelist: Weak<Mutex<Vec<EncodeInputImage>>>,
 }
 
@@ -764,9 +791,8 @@ impl Drop for Image {
 
 pub(crate) struct ImageView {
     pub(crate) view: vk::ImageView,
-    pub(crate) image: Arc<Image>,
+    pub(crate) _image: Arc<Image>,
     pub(crate) device: Arc<Device>,
-    pub(crate) subresource_range: vk::ImageSubresourceRange,
 }
 
 impl ImageView {
@@ -779,9 +805,8 @@ impl ImageView {
 
         Ok(ImageView {
             view,
-            image,
+            _image: image,
             device: device.clone(),
-            subresource_range: create_info.subresource_range,
         })
     }
 }

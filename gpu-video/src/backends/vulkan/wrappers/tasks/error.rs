@@ -30,8 +30,6 @@ pub(crate) enum TaskError {
     FamilyNotShared { family: u32, sharing: Sharing },
     #[error("subresource declared twice in one step with {first:?} and {second:?}")]
     ConflictingAccess { first: Use, second: Use },
-    #[error("subresource declared twice in one step with different views")]
-    ConflictingView,
     #[error("the subresource already has version {latest} in this task; pass the token")]
     UseProducedToken { latest: u32 },
     #[error("the token is version {token}, the subresource is at version {latest}")]
@@ -73,8 +71,6 @@ pub(crate) enum TaskError {
     SessionNotReset,
     #[error("the session token belongs to another step")]
     ForeignSessionToken,
-    #[error("with_view: the view belongs to another image")]
-    ViewImageMismatch,
     #[error("import: the lent image has an unreached record on another timeline")]
     ImageNotRetired,
     #[error("the step recorded no body")]
@@ -85,7 +81,7 @@ pub(crate) enum TaskError {
     RecordAlreadySet,
     #[error("the step did not declare this range in this role")]
     UndeclaredInStep,
-    #[error("{usage:?} needs a PictureRange; build it with slot() or with_view()")]
+    #[error("{usage:?} needs a Picture; get it from slot() or picture()")]
     UseNeedsPicture { usage: Use },
     #[error("a task of this execution context is still open")]
     TaskAlreadyOpen,
@@ -103,6 +99,8 @@ pub(crate) enum TaskError {
     BindOnePictureToMultipleSlots { first: u32, second: u32 },
     #[error("slot {slot} is already bound to another picture")]
     SlotAlreadyBound { slot: u32 },
+    #[error("slot {slot} is already bound with a different state")]
+    ConflictingSlotState { slot: u32 },
     #[error("{usage:?} is a dpb use, but the picture is not bound")]
     DpbAccessNotBound { usage: Use },
     #[error("BeginCoding::order lists slot {slot}, which is not bound")]
@@ -111,8 +109,6 @@ pub(crate) enum TaskError {
     OrderSlotDuplicate { slot: u32 },
     #[error("BeginCoding::order is missing bound slot {slot}")]
     OrderSlotMissing { slot: u32 },
-    #[error("a step may open only one coding scope")]
-    CodingTwice,
     #[error("BeginCoding::reset has flags {flags:?}, which do not contain RESET")]
     ControlWithoutReset {
         flags: vk::VideoCodingControlFlagsKHR,

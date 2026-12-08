@@ -6,8 +6,8 @@ use std::{
 use ash::vk;
 
 use crate::backends::vulkan::wrappers::{
-    Buffer, CodingImageBundle, DecodedPicturesBuffer, EncodeInputImage, Image, ImageView,
-    ResultQuery, ResultQueryData, VideoSession,
+    Buffer, CodingImageBundle, DecodedPicturesBuffer, EncodeInputImage, Image, ResultQuery,
+    ResultQueryData, VideoSession,
 };
 
 use super::{Sharing, TaskError, TaskId, Timeline};
@@ -41,33 +41,6 @@ pub(crate) enum SubresourceKey {
 }
 
 impl ImageLayer {
-    pub(crate) fn with_view(
-        self,
-        view: Arc<ImageView>,
-        coded_extent: vk::Extent2D,
-    ) -> Result<Picture, TaskError> {
-        if !Arc::ptr_eq(&self.image, &view.image) {
-            return Err(TaskError::ViewImageMismatch);
-        }
-
-        let view_base = view.subresource_range.base_array_layer;
-        let view_range = view_base..view_base + view.subresource_range.layer_count;
-
-        if !view_range.contains(&self.layer) {
-            return Err(TaskError::ViewImageMismatch);
-        }
-
-        Ok(Picture {
-            view: ViewRef {
-                view: view.view,
-                layer_in_view: self.layer - view_base,
-                coded_extent,
-                owner: view,
-            },
-            layer: self,
-        })
-    }
-
     pub(super) fn key(&self) -> SubresourceKey {
         SubresourceKey::ImageLayer {
             image: self.image.image,
@@ -78,7 +51,10 @@ impl ImageLayer {
 
 impl Picture {
     pub(super) fn picture_resource(&self) -> vk::VideoPictureResourceInfoKHR<'static> {
-        todo!()
+        vk::VideoPictureResourceInfoKHR::default()
+            .coded_extent(self.view.coded_extent)
+            .base_array_layer(self.view.layer_in_view)
+            .image_view_binding(self.view.view)
     }
 }
 
@@ -175,11 +151,43 @@ impl EncodeInputImage {
     pub(crate) fn image(&self) -> &Arc<Image> {
         todo!()
     }
+
+    pub(crate) fn picture(&self) -> Picture {
+        Picture {
+            layer: ImageLayer {
+                image: self.image.clone(),
+                layer: 0,
+                owner: None,
+            },
+            view: ViewRef {
+                view: self.view.view,
+                layer_in_view: 0,
+                coded_extent: vk::Extent2D {
+                    width: self.image.extent.width,
+                    height: self.image.extent.height,
+                },
+                owner: self.view.clone(),
+            },
+        }
+    }
 }
 
 impl CodingImageBundle<'_> {
     pub(crate) fn slot(&self, i: u32) -> Picture {
-        todo!()
+        let layer = self.image_with_view.base_array_layer(i);
+        Picture {
+            layer: ImageLayer {
+                image: self.image_with_view.target_info(i as usize),
+                layer,
+                owner: None,
+            },
+            view: ViewRef {
+                view: self.image_with_view.image_view(i).view,
+                layer_in_view: layer,
+                coded_extent: self.video_resource_info[i as usize].coded_extent,
+                owner: self.image_with_view.clone(),
+            },
+        }
     }
 
     pub(crate) fn slots(&self) -> impl Iterator<Item = Picture> + '_ {
@@ -189,7 +197,7 @@ impl CodingImageBundle<'_> {
 
 impl DecodedPicturesBuffer<'_> {
     pub(crate) fn slot(&self, i: u32) -> Picture {
-        todo!()
+        self.image.slot(i)
     }
 
     pub(crate) fn slots(&self) -> impl Iterator<Item = Picture> + '_ {

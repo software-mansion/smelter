@@ -104,12 +104,18 @@ impl Drop for VideoSessionParameters {
     }
 }
 
+pub(crate) enum SessionKind {
+    Decode,
+    Encode,
+}
+
 pub(crate) struct VideoSession {
     pub(crate) session: vk::VideoSessionKHR,
     pub(crate) device: Arc<Device>,
     pub(crate) _allocations: Vec<MemoryAllocation>,
     pub(crate) max_coded_extent: vk::Extent2D,
     pub(crate) max_dpb_slots: u32,
+    pub(crate) kind: SessionKind,
     pub(super) state: ResourceState,
     pub(super) poisoned: AtomicBool,
     pub(super) claimed_by: Mutex<Option<TaskId>>,
@@ -295,14 +301,14 @@ impl ImageWithView {
         }
     }
 
-    fn base_array_layer(&self, index: u32) -> u32 {
+    pub(crate) fn base_array_layer(&self, index: u32) -> u32 {
         match self {
             ImageWithView::Single { .. } => index,
             ImageWithView::Multiple { .. } => 0,
         }
     }
 
-    fn image_view(&self, index: u32) -> &ImageView {
+    pub(crate) fn image_view(&self, index: u32) -> &ImageView {
         match self {
             ImageWithView::Single { image_view, .. } => image_view,
             ImageWithView::Multiple { image_views, .. } => &image_views[index as usize],

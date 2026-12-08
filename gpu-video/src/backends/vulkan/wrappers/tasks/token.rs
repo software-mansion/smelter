@@ -1,12 +1,8 @@
-use std::sync::{Arc, atomic::AtomicU64};
+use std::sync::atomic::AtomicU64;
 
-use ash::vk;
+use crate::backends::vulkan::wrappers::ResultQueryData;
 
-use crate::backends::vulkan::wrappers::{ImageView, ResultQueryData};
-
-use super::{
-    BufferRange, DeclaredResource, ImageLayer, Picture, QueryRef, SubresourceKey, TaskError,
-};
+use super::{BufferRange, DeclaredResource, ImageLayer, Picture, QueryRef, SubresourceKey};
 
 #[derive(Clone)]
 pub(crate) struct Produced<R: Resource> {
@@ -19,21 +15,6 @@ pub(crate) struct Produced<R: Resource> {
 impl<R: Resource> Produced<R> {
     pub(crate) fn resource(&self) -> &R {
         &self.resource
-    }
-}
-
-impl Produced<ImageLayer> {
-    pub(crate) fn with_view(
-        self,
-        view: Arc<ImageView>,
-        coded_extent: vk::Extent2D,
-    ) -> Result<Produced<Picture>, TaskError> {
-        Ok(Produced {
-            task: self.task,
-            step: self.step,
-            version: self.version,
-            resource: self.resource.with_view(view, coded_extent)?,
-        })
     }
 }
 
@@ -77,21 +58,6 @@ impl<R: Resource> Input<R> {
             Input::Current(resource) => resource,
             Input::Produced(produced) => &produced.resource,
         }
-    }
-}
-
-impl Input<ImageLayer> {
-    pub(crate) fn with_view(
-        self,
-        view: Arc<ImageView>,
-        coded_extent: vk::Extent2D,
-    ) -> Result<Input<Picture>, TaskError> {
-        let result = match self {
-            Input::Current(layer) => Input::Current(layer.with_view(view, coded_extent)?),
-            Input::Produced(produced) => Input::Produced(produced.with_view(view, coded_extent)?),
-        };
-
-        Ok(result)
     }
 }
 
