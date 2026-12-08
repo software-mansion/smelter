@@ -1,8 +1,15 @@
 use std::{
+    collections::{HashMap, HashSet, VecDeque},
     panic::AssertUnwindSafe,
-    sync::{Arc, Mutex, PoisonError, atomic::AtomicBool, mpsc::Sender},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+        mpsc::Sender,
+    },
     thread::{JoinHandle, ThreadId},
 };
+
+use ash::vk;
 
 use crate::backends::vulkan::wrappers::{Device, TimelineSemaphore};
 
@@ -11,7 +18,7 @@ use super::{CompletionCallback, ExecError, ExecutionContextId, TaskError, TaskRe
 pub(super) struct SharedState {
     pub(super) device: Arc<Device>,
     pub(super) waker: Waker,
-    pub(super) requests: Mutex<Vec<Request>>,
+    pub(super) requests: Mutex<HashMap<ExecutionContextId, VecDeque<Request>>>,
     pub(super) should_quit: AtomicBool,
     // TODO: weird that waiter thread handles that no?
     pub(super) wgpu_pinned: Mutex<Vec<Arc<Timeline>>>,
@@ -24,16 +31,23 @@ impl SharedState {
         Ok(Self {
             device,
             waker,
-            requests: Mutex::new(Vec::new()),
+            requests: Mutex::new(HashMap::new()),
             should_quit: AtomicBool::new(false),
             wgpu_pinned: Mutex::new(Vec::new()),
         })
     }
 
     pub(super) fn push_request(&self, request: Request) {
-        let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
-        requests.push(request);
+        let mut requests = self.requests();
+        requests
+            .entry(request.context)
+            .or_default()
+            .push_back(request);
         self.waker.wake();
+    }
+
+    fn requests(&self) -> MutexGuard<'_, HashMap<ExecutionContextId, VecDeque<Request>>> {
+        self.requests.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(super) fn pin(&self, timeline: Arc<Timeline>) {
@@ -92,6 +106,7 @@ impl Request {
 }
 
 pub(super) struct Waker {
+    // TODO: why u64
     wait_for: Mutex<u64>,
     semaphore: TimelineSemaphore,
 }
@@ -149,46 +164,88 @@ struct WaiterThread {
     shared: Arc<SharedState>,
 }
 
-struct DeathGuard {
-    shared: Arc<SharedState>,
-}
-
-impl Drop for DeathGuard {
-    fn drop(&mut self) {
-        todo!()
-    }
-}
-
 impl WaiterThread {
     fn run(self) {
-        todo!()
+        loop {
+            if let Err(err) = self.refresh_counters() {
+                tracing::error!("Failed to refresh counters: {err}");
+                break;
+            }
+            if self.finish_ready_requests() {
+                continue;
+            }
+
+            let waits = self.prepare_waits();
+            if let Err(err) = self.wait_any(&waits) {
+                tracing::error!("Failed wait for semaphores: {err}");
+                break;
+            }
+
+            if self.should_quit() {
+                break;
+            }
+        }
     }
 
-    fn run_normal_mode(&self) -> LoopState {
-        todo!()
+    fn prepare_waits(&self) -> Vec<(Arc<Timeline>, u64)> {
+        self.shared
+            .requests()
+            .values()
+            .flat_map(|r| r.front())
+            .flat_map(|r| r.waits.iter().filter(|(t, v)| t.completed() < *v).cloned())
+            .collect()
     }
 
-    fn snapshot_heads(&self) -> Vec<Vec<(Arc<Timeline>, u64)>> {
-        todo!()
+    fn refresh_counters(&self) -> Result<(), ash::vk::Result> {
+        let requests = self.shared.requests();
+        let mut semaphores = HashSet::new();
+        for (timeline, _) in requests.values().flatten().flat_map(|r| &r.waits) {
+            if semaphores.insert(timeline.raw()) {
+                timeline.refresh()?;
+            }
+        }
+
+        Ok(())
     }
 
-    fn refresh_counters(
-        &self,
-        heads: &[Vec<(Arc<Timeline>, u64)>],
-    ) -> Result<bool, ash::vk::Result> {
-        todo!()
+    fn finish_ready_requests(&self) -> bool {
+        let finished = {
+            let mut requests = self.shared.requests();
+            let mut finished = Vec::new();
+            for requests in requests.values_mut() {
+                while let Some(r) = requests.pop_front_if(|r| r.is_reached()) {
+                    finished.push(r);
+                }
+            }
+            requests.retain(|_, r| !r.is_empty());
+
+            finished
+        };
+
+        let any_finished = !finished.is_empty();
+        for request in finished {
+            request.finish();
+        }
+
+        any_finished
     }
 
-    fn finish_ready_fronts(&self) -> bool {
-        todo!()
+    fn wait_any(&self, waits: &[(Arc<Timeline>, u64)]) -> Result<(), ash::vk::Result> {
+        let mut semaphores = vec![self.shared.waker.semaphore.semaphore];
+        let mut values = vec![self.shared.waker.wait_value()];
+        for (timeline, wait_for) in waits.iter() {
+            semaphores.push(timeline.semaphore.semaphore);
+            values.push(*wait_for);
+        }
+
+        let wait_info = vk::SemaphoreWaitInfo::default()
+            .semaphores(&semaphores)
+            .values(&values)
+            .flags(vk::SemaphoreWaitFlags::ANY);
+        unsafe { self.shared.device.wait_semaphores(&wait_info, u64::MAX) }
     }
 
-    fn wait_any(&self, heads: &[Vec<(Arc<Timeline>, u64)>]) -> Result<(), ash::vk::Result> {
-        todo!()
+    fn should_quit(&self) -> bool {
+        self.shared.should_quit.load(Ordering::Relaxed) && self.shared.requests().is_empty()
     }
-}
-
-enum LoopState {
-    Continue,
-    Quit,
 }
