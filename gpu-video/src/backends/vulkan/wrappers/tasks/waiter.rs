@@ -65,7 +65,7 @@ impl SharedState {
 pub(super) struct Request {
     pub(super) waits: Vec<(Arc<Timeline>, u64)>,
     pub(super) context: ExecutionContextId,
-    pub(super) results: Option<TaskResults>,
+    pub(super) results: TaskResults,
     // TODO: Why optional?
     pub(super) on_complete: Option<CompletionCallback>,
     pub(super) outcome: Result<(), ExecError>,
@@ -83,14 +83,13 @@ impl Request {
         true
     }
 
-    fn finish(mut self) {
+    fn finish(self) {
         let callback_result = std::panic::catch_unwind(AssertUnwindSafe(move || {
-            let (Some(results), Some(on_complete)) = (self.results.take(), self.on_complete.take())
-            else {
+            let Some(on_complete) = self.on_complete else {
                 return;
             };
             match self.outcome {
-                Ok(_) => on_complete(Ok(&results)),
+                Ok(_) => on_complete(Ok(&self.results)),
                 Err(err) => on_complete(Err(err)),
             }
         }));
@@ -142,21 +141,47 @@ impl Waker {
 }
 
 pub(super) struct WaiterThreadHandle {
-    pub(super) handle: Option<JoinHandle<()>>,
-    pub(super) thread_id: ThreadId,
+    handle: Option<JoinHandle<()>>,
+    thread_id: ThreadId,
+    shared: Arc<SharedState>,
+}
+
+impl Drop for WaiterThreadHandle {
+    fn drop(&mut self) {
+        self.shared.should_quit.store(true, Ordering::Relaxed);
+        self.shared.waker.wake();
+
+        if self.is_current_thread() {
+            return;
+        }
+        let Some(handle) = self.handle.take() else {
+            return;
+        };
+
+        let _ = handle.join();
+    }
 }
 
 impl WaiterThreadHandle {
-    pub(super) fn spawn(shared: Arc<SharedState>) -> Result<Self, TaskError> {
-        todo!()
+    pub(super) fn spawn(shared: Arc<SharedState>) -> Self {
+        let handle = std::thread::Builder::new()
+            .name("gpu video waiter thread".to_string())
+            .spawn({
+                let shared = shared.clone();
+                move || WaiterThread { shared }.run()
+            })
+            .unwrap();
+        let thread_id = handle.thread().id();
+
+        Self {
+            handle: Some(handle),
+            thread_id,
+            shared,
+        }
     }
 
     pub(super) fn is_current_thread(&self) -> bool {
-        todo!()
-    }
-
-    pub(super) fn shut_down(&mut self, shared: &SharedState) {
-        todo!()
+        self.thread_id == std::thread::current().id()
     }
 }
 
@@ -192,16 +217,15 @@ impl WaiterThread {
         self.shared
             .requests()
             .values()
-            .flat_map(|r| r.front())
+            .flat_map(VecDeque::front)
             .flat_map(|r| r.waits.iter().filter(|(t, v)| t.completed() < *v).cloned())
             .collect()
     }
 
     fn refresh_counters(&self) -> Result<(), ash::vk::Result> {
         let requests = self.shared.requests();
-        let mut semaphores = HashSet::new();
-        for (timeline, _) in requests.values().flatten().flat_map(|r| &r.waits) {
-            if semaphores.insert(timeline.raw()) {
+        for (timeline, v) in requests.values().flatten().flat_map(|r| &r.waits) {
+            if timeline.completed() < *v {
                 timeline.refresh()?;
             }
         }
@@ -239,7 +263,7 @@ impl WaiterThread {
         let mut semaphores = vec![self.shared.waker.semaphore.semaphore];
         let mut values = vec![waker_value];
         for (timeline, wait_for) in waits.iter() {
-            semaphores.push(timeline.semaphore.semaphore);
+            semaphores.push(timeline.raw());
             values.push(*wait_for);
         }
 
