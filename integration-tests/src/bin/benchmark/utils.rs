@@ -54,7 +54,7 @@ pub fn generate_yuv_from_mp4(source: &PathBuf) -> Result<RawInputFile, String> {
         "/tmp/smelter_benchmark_input_{}.yuv",
         std::time::UNIX_EPOCH.elapsed().unwrap().as_millis()
     ));
-    let duration = Duration::from_secs(30);
+    const FRAME_COUNT: usize = 300;
 
     let mut probe_cmd = std::process::Command::new("ffprobe");
     probe_cmd
@@ -93,8 +93,8 @@ pub fn generate_yuv_from_mp4(source: &PathBuf) -> Result<RawInputFile, String> {
         .arg(source)
         .arg("-pix_fmt")
         .arg("yuv420p")
-        .arg("-t")
-        .arg((duration.mul_f64(1.5)).as_secs().to_string())
+        .arg("-frames:v")
+        .arg(FRAME_COUNT.to_string())
         .arg(&destination)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
@@ -109,7 +109,7 @@ pub fn generate_yuv_from_mp4(source: &PathBuf) -> Result<RawInputFile, String> {
     }
 
     let resolution = Resolution { width, height };
-    let frames = read_frames(&destination, 300, resolution);
+    let frames = read_frames(&destination, FRAME_COUNT, resolution);
     if frames.len() < 50 {
         panic!("Video should have at least 50 frames")
     }
@@ -154,33 +154,91 @@ const BBB_1080P_30FPS: &str = "https://github.com/smelter-labs/smelter-snapshot-
 const BBB_1080P_60FPS_NO_AUDIO: &str = "https://github.com/smelter-labs/smelter-snapshot-tests/raw/refs/heads/main/assets/BigBuckBunny1080p60fps30s.mp4";
 const BBB_2160P_30FPS: &str = "https://github.com/smelter-labs/smelter-snapshot-tests/raw/refs/heads/main/assets/BigBuckBunny2160p30fpsStereo30s.mp4";
 
+/// The 30s assets are looped into longer files, so benchmark passes never hit the mp4 input loop
+/// and longer runs keep the same content every 30s.
+const LOOPED_ASSET_REPEAT_COUNT: u32 = 20;
+
 pub fn ensure_bunny_480p24fps() -> Result<PathBuf> {
-    let path =
-        integration_tests_root().join("./examples/assets/BigBuckBunny480p24fpsStereo30s.mp4");
-    ensure_file(path, BBB_480P_24FPS)
+    ensure_looped_asset("BigBuckBunny480p24fpsStereo30s.mp4", BBB_480P_24FPS)
 }
 
 pub fn ensure_bunny_720p24fps() -> Result<PathBuf> {
-    let path =
-        integration_tests_root().join("./examples/assets/BigBuckBunny720p24fpsStereo30s.mp4");
-    ensure_file(path, BBB_720P_24FPS)
+    ensure_looped_asset("BigBuckBunny720p24fpsStereo30s.mp4", BBB_720P_24FPS)
 }
 
 pub fn ensure_bunny_1080p30fps() -> Result<PathBuf> {
-    let path =
-        integration_tests_root().join("./examples/assets/BigBuckBunny1080p30fpsStereo30s.mp4");
-    ensure_file(path, BBB_1080P_30FPS)
+    ensure_looped_asset("BigBuckBunny1080p30fpsStereo30s.mp4", BBB_1080P_30FPS)
 }
 
 pub fn ensure_bunny_1080p60fps_no_audio() -> Result<PathBuf> {
-    let path = integration_tests_root().join("./examples/assets/BigBuckBunny1080p60fps30s.mp4");
-    ensure_file(path, BBB_1080P_60FPS_NO_AUDIO)
+    ensure_looped_asset("BigBuckBunny1080p60fps30s.mp4", BBB_1080P_60FPS_NO_AUDIO)
 }
 
 pub fn ensure_bunny_2160p30fps() -> Result<PathBuf> {
-    let path =
-        integration_tests_root().join("./examples/assets/BigBuckBunny2160p30fpsStereo30s.mp4");
-    ensure_file(path, BBB_2160P_30FPS)
+    ensure_looped_asset("BigBuckBunny2160p30fpsStereo30s.mp4", BBB_2160P_30FPS)
+}
+
+/// Downloads a 30s asset (if missing) and returns a version of it looped
+/// `LOOPED_ASSET_REPEAT_COUNT` times, e.g. `BigBuckBunny720p24fpsStereo600s.mp4`.
+fn ensure_looped_asset(file_name: &str, url: &str) -> Result<PathBuf> {
+    let assets_dir = integration_tests_root().join("./examples/assets");
+    let source = ensure_file(assets_dir.join(file_name), url)?;
+
+    let looped_name = file_name.replace(
+        "30s.mp4",
+        &format!("{}s.mp4", 30 * LOOPED_ASSET_REPEAT_COUNT),
+    );
+    let looped = assets_dir.join(&looped_name);
+    if looped.exists() {
+        return Ok(looped);
+    }
+
+    warn!(?source, ?looped, "Generating looped asset");
+    // Write to temporary files first, so an interrupted run does not leave a truncated asset.
+    let tmp_copy = assets_dir.join(format!("{looped_name}.part1.mp4"));
+    let tmp_final = assets_dir.join(format!("{looped_name}.part2.mp4"));
+    let result = generate_looped_asset(&source, &tmp_copy, &tmp_final)
+        .and_then(|_| Ok(fs::rename(&tmp_final, &looped)?));
+    let _ = fs::remove_file(&tmp_copy);
+    let _ = fs::remove_file(&tmp_final);
+    result.map_err(|err| anyhow::anyhow!("Failed to generate looped asset {looped:?}: {err}"))?;
+    Ok(looped)
+}
+
+fn generate_looped_asset(source: &PathBuf, tmp_copy: &PathBuf, tmp_final: &PathBuf) -> Result<()> {
+    // Pass 1: loop with stream copy. Video stays bit-identical and continuous, but audio has gaps
+    // at the joins: some sources start mid-GOP and their pre-roll frames (hidden by the mp4 edit
+    // list in the 30s file) become visible in later loops, while audio does not cover them.
+    run_ffmpeg(|cmd| {
+        cmd.arg("-stream_loop")
+            .arg((LOOPED_ASSET_REPEAT_COUNT - 1).to_string())
+            .arg("-i")
+            .arg(source)
+            .args(["-map", "0:v", "-map", "0:a?", "-c", "copy"])
+            .arg(tmp_copy)
+    })?;
+    // Pass 2: re-encode only audio, filling the gaps with silence so its timestamps are
+    // continuous and stay in sync with video. `-write_tmcd 0` drops the timecode data track.
+    run_ffmpeg(|cmd| {
+        cmd.arg("-i")
+            .arg(tmp_copy)
+            .args(["-map", "0:v", "-map", "0:a?", "-c:v", "copy"])
+            .args(["-af", "aresample=async=1", "-c:a", "aac", "-b:a", "128k"])
+            .args(["-write_tmcd", "0"])
+            .arg(tmp_final)
+    })
+}
+
+fn run_ffmpeg(
+    args: impl FnOnce(&mut std::process::Command) -> &mut std::process::Command,
+) -> Result<()> {
+    let mut cmd = std::process::Command::new("ffmpeg");
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y"]);
+    let status = args(&mut cmd).status()?;
+    if !status.success() {
+        anyhow::bail!("ffmpeg exited with {status}");
+    }
+    Ok(())
 }
 
 pub fn ensure_default_mp4() -> Result<PathBuf> {

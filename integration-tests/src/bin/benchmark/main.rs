@@ -64,13 +64,17 @@ fn main() {
         BenchmarkSuite::None => benchmark_from_args(args.clone()),
     };
 
+    let start = std::time::Instant::now();
     let results: Vec<_> = benchmarks
         .iter()
         .map(|benchmark| {
             info!("benchmark: {}", benchmark.id);
-            benchmark.run(&ctx)
+            let result = benchmark.run(&ctx);
+            info!("benchmark {} took {:?}", benchmark.id, result.duration);
+            result
         })
         .collect();
+    let total_duration = start.elapsed();
 
     std::thread::sleep(std::time::Duration::from_millis(250));
 
@@ -81,6 +85,7 @@ fn main() {
         for result in &results {
             println!("{}", result.text())
         }
+        println!("total duration: {total_duration:?}");
     }
 
     if let Some(path) = args.json_file {

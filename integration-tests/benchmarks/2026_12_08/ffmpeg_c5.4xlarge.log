@@ -1,0 +1,71 @@
+./benchmarks/ffmpeg_compare.sh -l 4 -t 240 --preset fast -t 240 -o 2
+CPU:     Intel(R) Xeon(R) Platinum 8275CL CPU @ 3.00GHz (16 threads)
+Input:   BigBuckBunny1080p30fpsStereo600s.mp4 x 8
+Output:  1920x1080@30 x 2, 4 tile(s) each (2x2 grid)
+Encoder: libx264 preset=fast, audio=aac
+Mode:    as fast as possible, 240s
+frame= 7200 fps= 36 q=-1.0 Lq=-1.0 size=  296408KiB time=00:03:59.93 bitrate=10120.2kbits/s speed=1.19x elapsed=0:03:21.86
+
+
+./benchmarks/ffmpeg_compare.sh -l 4 -t 240 --preset fast -t 240 -o 3
+CPU:     Intel(R) Xeon(R) Platinum 8275CL CPU @ 3.00GHz (16 threads)
+Input:   BigBuckBunny1080p30fpsStereo600s.mp4 x 12
+Output:  1920x1080@30 x 3, 4 tile(s) each (2x2 grid)
+Encoder: libx264 preset=fast, audio=aac
+Mode:    as fast as possible, 240s
+frame= 7200 fps= 24 q=-1.0 Lq=-1.0 q=-1.0 size=  296408KiB time=00:03:59.93 bitrate=10120.2kbits/s speed=0.792x elapsed=0:05:02.90
+
+
+
+
+./benchmarks/ffmpeg_compare.sh -l 4 -t 240 --preset veryfast -t 240 -o 3
+CPU:     Intel(R) Xeon(R) Platinum 8275CL CPU @ 3.00GHz (16 threads)
+Input:   BigBuckBunny1080p30fpsStereo600s.mp4 x 12
+Output:  1920x1080@30 x 3, 4 tile(s) each (2x2 grid)
+Encoder: libx264 preset=veryfast, audio=aac
+Mode:    as fast as possible, 240s
+frame= 7200 fps= 42 q=-1.0 Lq=-1.0 q=-1.0 size=  232617KiB time=00:03:59.93 bitrate=7942.2kbits/s speed=1.41x elapsed=0:02:49.68
+
+./benchmarks/ffmpeg_compare.sh -l 4 -t 240 --preset veryfast -t 240 -o 4
+CPU:     Intel(R) Xeon(R) Platinum 8275CL CPU @ 3.00GHz (16 threads)
+Input:   BigBuckBunny1080p30fpsStereo600s.mp4 x 16
+Output:  1920x1080@30 x 4, 4 tile(s) each (2x2 grid)
+Encoder: libx264 preset=veryfast, audio=aac
+Mode:    as fast as possible, 240s
+frame= 7200 fps= 32 q=-1.0 Lq=-1.0 q=-1.0 q=-1.0 size=  232617KiB time=00:03:59.93 bitrate=7942.2kbits/s speed=1.06x elapsed=0:03:46.43
+
+./benchmarks/ffmpeg_compare.sh -l 4 -t 240 --preset veryfast -t 240 -o 5
+CPU:     Intel(R) Xeon(R) Platinum 8275CL CPU @ 3.00GHz (16 threads)
+Input:   BigBuckBunny1080p30fpsStereo600s.mp4 x 20
+Output:  1920x1080@30 x 5, 4 tile(s) each (2x2 grid)
+Encoder: libx264 preset=veryfast, audio=aac
+Mode:    as fast as possible, 240s
+frame= 7200 fps= 26 q=-1.0 Lq=-1.0 q=-1.0 q=-1.0 q=-1.0 size=  232617KiB time=00:03:59.93 bitrate=7942.2kbits/s speed=0.875x elapsed=0:04:34.32
+
+
+
+
+./benchmarks/ffmpeg_compare.sh -l 4 -t 240 --preset ultrafast -t 240 -o 5
+CPU:     Intel(R) Xeon(R) Platinum 8275CL CPU @ 3.00GHz (16 threads)
+Input:   BigBuckBunny1080p30fpsStereo600s.mp4 x 20
+Output:  1920x1080@30 x 5, 4 tile(s) each (2x2 grid)
+Encoder: libx264 preset=ultrafast, audio=aac
+Mode:    as fast as possible, 240s
+frame= 7200 fps= 36 q=-1.0 Lq=-1.0 q=-1.0 q=-1.0 q=-1.0 size= 1205479KiB time=00:04:00.00 bitrate=41147.0kbits/s speed=1.21x elapsed=0:03:18.65
+
+./benchmarks/ffmpeg_compare.sh -l 4 -t 240 --preset ultrafast -t 240 -o 6
+CPU:     Intel(R) Xeon(R) Platinum 8275CL CPU @ 3.00GHz (16 threads)
+Input:   BigBuckBunny1080p30fpsStereo600s.mp4 x 24
+Output:  1920x1080@30 x 6, 4 tile(s) each (2x2 grid)
+Encoder: libx264 preset=ultrafast, audio=aac
+Mode:    as fast as possible, 240s
+frame= 7200 fps= 29 q=-1.0 Lq=-1.0 q=-1.0 q=-1.0 q=-1.0 q=-1.0 size= 1205479KiB time=00:04:00.00 bitrate=41147.0kbits/s speed=0.98x elapsed=0:04:04.90
+
+./benchmarks/ffmpeg_compare.sh -l 4 -t 240 --preset ultrafast -t 240 -o 7
+CPU:     Intel(R) Xeon(R) Platinum 8275CL CPU @ 3.00GHz (16 threads)
+Input:   BigBuckBunny1080p30fpsStereo600s.mp4 x 28
+Output:  1920x1080@30 x 7, 4 tile(s) each (2x2 grid)
+Encoder: libx264 preset=ultrafast, audio=aac
+Mode:    as fast as possible, 240s
+frame= 7200 fps= 26 q=-1.0 Lq=-1.0 q=-1.0 q=-1.0 q=-1.0 q=-1.0 q=-1.0 size= 1205479KiB time=00:04:00.00 bitrate=41147.0kbits/s speed=0.853x elapsed=0:04:41.34
+
