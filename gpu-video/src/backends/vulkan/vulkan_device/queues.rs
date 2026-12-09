@@ -116,6 +116,7 @@ pub(crate) struct Queues {
 pub(crate) struct QueueIndex<'a> {
     pub(crate) family_index: usize,
     pub(crate) queue_count: usize,
+    pub(crate) flags: vk::QueueFlags,
     pub(crate) video_properties: vk::QueueFamilyVideoPropertiesKHR<'a>,
     pub(crate) query_result_status_properties: vk::QueueFamilyQueryResultStatusPropertiesKHR<'a>,
 }

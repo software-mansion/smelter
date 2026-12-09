@@ -5,7 +5,10 @@ use std::sync::{
 
 use ash::vk;
 
-use crate::backends::vulkan::wrappers::{Device, TimelineSemaphore};
+use crate::backends::vulkan::{
+    vulkan_device::queues::QueueIndex,
+    wrappers::{Device, TimelineSemaphore},
+};
 
 use super::{CommandBufferPool, Executor, TaskError};
 
@@ -31,12 +34,9 @@ pub(crate) struct Queue {
 impl Queue {
     pub(super) fn new(
         device: &Device,
-        family_index: u32,
-        queue_index: u32,
-        flags: vk::QueueFlags,
-        video_properties: vk::QueueFamilyVideoPropertiesKHR<'static>,
-        query_result_status_properties: vk::QueueFamilyQueryResultStatusPropertiesKHR<'static>,
-    ) -> Self {
+        queue_family_index: &QueueIndex<'static>,
+        queue_index: usize,
+    ) -> Arc<Self> {
         todo!()
     }
 
