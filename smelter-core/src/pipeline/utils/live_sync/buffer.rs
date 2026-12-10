@@ -283,7 +283,6 @@ mod tests {
                 pts: NOW - lateness,
                 stable: true,
             },
-            recent_upper_bound_pts: Some(NOW),
             observed_for: Duration::from_secs(60),
             segment: None,
         }

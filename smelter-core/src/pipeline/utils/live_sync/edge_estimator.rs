@@ -13,24 +13,14 @@ const BUCKET: Duration = Duration::from_secs(2);
 
 /// Offset window look-back for perfectly steady delivery; the estimated
 /// segment size only grows it from here.
-const MIN_LOOKBACK: Duration = Duration::from_secs(20);
+const MIN_LOOKBACK: Duration = Duration::from_secs(8);
 
 /// Hard cap of the offset window look-back and of the retained history.
 const MAX_LOOKBACK: Duration = Duration::from_secs(120);
 
-/// The offset window covers at least this many segments, so batched delivery
-/// (e.g. HLS segments) keeps several bursts in view.
+/// The offset window covers this many segments on top of [`MIN_LOOKBACK`], so
+/// batched delivery (e.g. HLS segments) keeps several bursts in view.
 const LOOKBACK_SEGMENTS: u32 = 4;
-
-/// Look-back of the recent upper bound for perfectly steady delivery (see
-/// [`EdgeEstimate::recent_upper_bound_pts`]). Short, so a slipped timeline is noticed within a
-/// few seconds; it stays robust because the minimum only falls behind when every chunk in the
-/// window is slow.
-const RECENT_LOOKBACK: Duration = Duration::from_secs(2);
-
-/// The recent look-back covers at least this many segments, so batched delivery keeps a whole
-/// burst in view.
-const RECENT_LOOKBACK_SEGMENTS: u32 = 2;
 
 /// Continuously estimates the live edge of a stream by observing chunk
 /// arrival times.
@@ -53,8 +43,8 @@ const RECENT_LOOKBACK_SEGMENTS: u32 = 2;
 /// The extremes are tracked per bucket over a sliding window, so the estimate
 /// follows changes of the network latency instead of locking to lifetime
 /// extremes. The look-back adapts to the observed delivery pattern: it stays
-/// at [`MIN_LOOKBACK`] for continuous streams (WebRTC, RTMP) and stretches to
-/// cover several segments for batched ones (HLS), up to
+/// at [`MIN_LOOKBACK`] for continuous streams (WebRTC, RTMP) and stretches by
+/// several segments for batched ones (HLS), up to
 /// [`MAX_LOOKBACK`]. Adaptation to a latency change therefore takes up to one
 /// window.
 ///
@@ -121,10 +111,6 @@ pub(crate) struct EdgeEstimate {
     ///   - Breaking stable state might mean degraded performance, but it is too late to treat it as
     ///     a signal because it is set after late packet arrives
     pub lower_bound: PtsBound,
-    /// Upper bound over a short look-back; `None` when nothing was observed within it. Never
-    /// ahead of `upper_bound`. It falls behind when the timeline slipped (pts advancing slower
-    /// than real time) and the full window has not forgotten the old fastest delivery yet.
-    pub recent_upper_bound_pts: Option<Timestamp>,
     /// Time since the first observed chunk.
     pub observed_for: Duration,
     /// Typical gap between delivery bursts (e.g. the HLS segment interval), see
@@ -158,10 +144,6 @@ impl EdgeEstimate {
         Some(EdgeEstimate {
             upper_bound,
             lower_bound,
-            recent_upper_bound_pts: Option::max(
-                audio.recent_upper_bound_pts,
-                video.recent_upper_bound_pts,
-            ),
             observed_for: Duration::max(audio.observed_for, video.observed_for),
             segment: Option::max(audio.segment, video.segment),
         })
@@ -321,13 +303,9 @@ impl LiveEdgeEstimator {
                 stable: false,
             },
         };
-        let recent_upper_bound_pts = observations
-            .recent_min_offset_ns(now_index, segment)
-            .map(bound_pts);
         Some(EdgeEstimate {
             upper_bound,
             lower_bound,
-            recent_upper_bound_pts,
             observed_for: now.saturating_duration_since(observations.first_observation),
             segment,
         })
@@ -425,9 +403,8 @@ impl Observations {
     /// being reported. The maximum is `None` if the window holds no stable
     /// sample.
     fn offset_bounds_ns(&self, now_index: u64, segment: Option<Duration>) -> (i64, Option<i64>) {
-        let lookback = Duration::clamp(
-            segment.unwrap_or_default() * LOOKBACK_SEGMENTS,
-            MIN_LOOKBACK,
+        let lookback = Duration::min(
+            MIN_LOOKBACK + segment.unwrap_or_default() * LOOKBACK_SEGMENTS,
             MAX_LOOKBACK,
         );
         let oldest_valid = now_index.saturating_sub(buckets_in(lookback) - 1);
@@ -448,20 +425,5 @@ impl Observations {
             let newest = self.buckets.back().expect("never empty");
             (newest.min_offset_ns, newest.max_offset_ns)
         })
-    }
-
-    /// Offset minimum over the recent look-back; `None` when nothing was observed within it.
-    fn recent_min_offset_ns(&self, now_index: u64, segment: Option<Duration>) -> Option<i64> {
-        let lookback = Duration::clamp(
-            segment.unwrap_or_default() * RECENT_LOOKBACK_SEGMENTS,
-            RECENT_LOOKBACK,
-            MAX_LOOKBACK,
-        );
-        let oldest_valid = now_index.saturating_sub(buckets_in(lookback) - 1);
-        self.buckets
-            .iter()
-            .filter(|bucket| bucket.index >= oldest_valid)
-            .map(|bucket| bucket.min_offset_ns)
-            .min()
     }
 }
