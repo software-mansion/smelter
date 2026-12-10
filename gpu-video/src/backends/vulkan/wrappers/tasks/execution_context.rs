@@ -1,6 +1,10 @@
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, atomic::AtomicBool, mpsc::Receiver},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{Receiver, RecvTimeoutError},
+    },
     time::Duration,
 };
 
@@ -19,30 +23,56 @@ pub(crate) struct ExecutionContext {
 pub(crate) struct ExecutionContextShared {
     pub(super) id: ExecutionContextId,
     pub(super) open: AtomicBool,
-    pub(super) poisoned: Mutex<Option<TaskError>>,
+    pub(super) poisoned: Mutex<Option<ExecError>>,
 }
 
 impl ExecutionContextShared {
     pub(super) fn new() -> Self {
-        todo!()
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        let id = ExecutionContextId(NEXT_ID.fetch_add(1, Ordering::Relaxed));
+
+        Self {
+            id,
+            open: AtomicBool::new(false),
+            poisoned: Mutex::new(None),
+        }
     }
 
-    pub(super) fn poison(&self, error: TaskError) {
-        todo!()
+    pub(super) fn poison(&self, error: ExecError) {
+        let mut poison = self.poisoned.lock().unwrap_or_else(PoisonError::into_inner);
+        if poison.is_none() {
+            *poison = Some(error);
+        }
     }
 
-    pub(super) fn take_poison(&self) -> Option<TaskError> {
-        todo!()
+    pub(super) fn check_poison(&self) -> Result<(), TaskError> {
+        let poison = self.poisoned.lock().unwrap_or_else(PoisonError::into_inner);
+        match *poison {
+            Some(err) => Err(err.into()),
+            None => Ok(()),
+        }
     }
 }
 
 impl ExecutionContext {
     pub(super) fn new(executor: Arc<Executor>, max_in_flight: usize) -> Self {
-        todo!()
+        Self {
+            executor,
+            shared: Arc::new(ExecutionContextShared::new()),
+            max_in_flight,
+            in_flight: VecDeque::new(),
+        }
     }
 
     pub(crate) fn open_task(&mut self) -> Result<Task, TaskError> {
-        todo!()
+        self.shared.check_poison()?;
+        if self.shared.open.load(Ordering::Relaxed) {
+            return Err(TaskError::TaskAlreadyOpen);
+        }
+        self.wait_for_slot()?;
+        self.shared.open.store(true, Ordering::Relaxed);
+
+        Ok(Task::new(self.executor.clone(), self.shared.clone()))
     }
 
     pub(crate) fn submit(&mut self, g: Task) -> Result<Completion, TaskError> {
@@ -58,11 +88,32 @@ impl ExecutionContext {
     }
 
     fn wait_for_slot(&mut self) -> Result<(), TaskError> {
-        todo!()
+        if self.executor.on_waiter_thread() {
+            return Err(TaskError::CalledOnWaiterThread);
+        }
+        while self.in_flight.len() >= self.max_in_flight.max(1) {
+            self.receive_one(Duration::MAX)?;
+            self.shared.check_poison()?;
+        }
+        Ok(())
     }
 
     fn receive_one(&mut self, timeout: Duration) -> Result<(), TaskError> {
-        todo!()
+        let Some(task) = self.in_flight.front() else {
+            return Ok(());
+        };
+        match task.recv_timeout(timeout) {
+            Ok(outcome) => {
+                self.apply_outcome(Ok(outcome));
+                self.in_flight.pop_front();
+                Ok(())
+            }
+            Err(RecvTimeoutError::Timeout) => Err(TaskError::WaitTimeout),
+            Err(RecvTimeoutError::Disconnected) => {
+                self.in_flight.pop_front();
+                Err(TaskError::WaiterThreadDied)
+            }
+        }
     }
 
     fn apply_outcome(&self, outcome: Result<Result<(), ExecError>, std::sync::mpsc::RecvError>) {

@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
@@ -7,7 +7,7 @@ use crate::backends::vulkan::{
     vulkan_device::queues::{QueueIndex, QueueIndices},
     wrappers::{
         Device,
-        tasks::{CommandBufferPool, Timeline},
+        tasks::{CommandBufferPool, ExecutionContextShared, Timeline},
     },
 };
 
@@ -20,12 +20,10 @@ use super::{
 use super::WgpuBinding;
 
 pub(crate) struct Executor {
-    pub(super) shared: Arc<SharedState>,
-    pub(super) waiter: WaiterThreadHandle,
-    pub(super) role_queues: HashMap<Role, Vec<Arc<Queue>>>,
-    pub(super) next_queue: Mutex<HashMap<Role, usize>>,
-    // TODO: why lock is needed
-    pub(super) submit_lock: Mutex<()>,
+    shared: Arc<SharedState>,
+    waiter: WaiterThreadHandle,
+    role_queues: HashMap<Role, Vec<Arc<Queue>>>,
+    next_queue: Mutex<HashMap<Role, usize>>,
     device: Arc<Device>,
 }
 
@@ -79,7 +77,7 @@ impl Executor {
             waiter,
             role_queues,
             next_queue: Mutex::new(HashMap::new()),
-            submit_lock: Mutex::new(()),
+            device,
         }))
     }
 
@@ -94,6 +92,14 @@ impl Executor {
             self.device.clone(),
             queue.family_index,
         )?);
+
+        Ok(QueueBinding {
+            role,
+            queue,
+            timeline,
+            pool,
+            executor: self.clone(),
+        })
     }
 
     #[cfg(feature = "wgpu")]
@@ -102,43 +108,70 @@ impl Executor {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) -> Result<WgpuBinding, TaskError> {
-        todo!()
+        use wgpu::hal::vulkan::Api as VkApi;
+
+        let hal_device = unsafe { device.as_hal::<VkApi>().unwrap() };
+        let hal_queue = unsafe { queue.as_hal::<VkApi>().unwrap() };
+        if self.device.device.handle() != hal_device.raw_device().handle()
+            || self.device.device.handle() != hal_queue.raw_device().handle()
+        {
+            return Err(TaskError::WrongWgpuDevice);
+        }
+
+        let timeline = Arc::new(Timeline::new(self.device.clone(), "wgpu timeline")?);
+        self.shared.pin(timeline.clone());
+
+        // TODO: yeah not so sure about this probe thingy
+        let probe = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("wgpu gpu-video probe"),
+            size: 4,
+            usage: wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        Ok(WgpuBinding {
+            timeline,
+            probe,
+            device: device.clone(),
+            queue: queue.clone(),
+            executor: self.clone(),
+        })
     }
 
     pub(crate) fn execution_context(self: &Arc<Self>, max_in_flight: usize) -> ExecutionContext {
-        todo!()
+        ExecutionContext {
+            executor: self.clone(),
+            shared: Arc::new(ExecutionContextShared::new()),
+            max_in_flight,
+            in_flight: VecDeque::new(),
+        }
     }
 
     pub(crate) fn sharing(&self, roles: &[Role]) -> Result<Sharing, TaskError> {
-        todo!()
+        let families = roles
+            .iter()
+            .map(|r| self.family_index(*r).ok_or(TaskError::NoQueueForRole(*r)))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Sharing::from_families(families))
     }
 
     pub(crate) fn family_index(&self, role: Role) -> Option<u32> {
-        todo!()
+        self.role_queues.get(&role).map(|q| q[0].family_index)
     }
 
     pub(crate) fn supports_result_status_queries(&self, role: Role) -> bool {
-        todo!()
+        self.role_queues
+            .get(&role)
+            .map(|q| q[0].supports_result_status_queries())
+            .unwrap_or(false)
     }
 
     pub(crate) fn on_waiter_thread(&self) -> bool {
-        todo!()
-    }
-
-    pub(crate) fn lost(&self) -> bool {
-        todo!()
-    }
-
-    pub(super) fn lock_submit(&self) -> MutexGuard<'_, ()> {
-        todo!()
+        self.waiter.is_current_thread()
     }
 
     pub(super) fn register(&self, request: Request) {
-        todo!()
-    }
-
-    pub(super) fn mark_lost(&self) {
-        todo!()
+        self.shared.push_request(request);
     }
 
     fn pick_queue(&self, role: Role) -> Result<Arc<Queue>, TaskError> {
@@ -156,11 +189,5 @@ impl Executor {
         *queue_idx = (*queue_idx + 1) % queues.len();
 
         Ok(picked_queue)
-    }
-}
-
-impl Drop for Executor {
-    fn drop(&mut self) {
-        todo!()
     }
 }
