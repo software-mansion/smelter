@@ -32,9 +32,9 @@ const AUDIO_SAMPLE_RATE: u32 = 48_000;
 /// ### Format detection
 /// - Initial video mode is provisional (HD720p50). `enable_format_detection` is set,
 ///   so the SDK calls `video_input_format_changed` when the real format is detected.
-/// - On format change, streams are paused, video is re-enabled with the new mode,
-///   streams are flushed and restarted, and the stream offset is reset (recomputed
-///   on the next packet).
+/// - When the mode or pixel format to capture changes, streams are paused, video is
+///   re-enabled, streams are flushed and restarted, and the stream offset is reset
+///   (recomputed on the next packet).
 ///
 /// ### Unsupported scenarios
 /// - If ahead of time processing is enabled, initial registration will happen on pts already
@@ -102,7 +102,10 @@ impl DeckLink {
             audio_sender,
             side_channel_enabled,
             Arc::<decklink::Input>::downgrade(&input),
-            Format::new(initial_mode, initial_pixel_format),
+            Format {
+                display_mode: initial_mode,
+                pixel_format: initial_pixel_format,
+            },
         );
         input
             .set_callback(Box::new(callback))
