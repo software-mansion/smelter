@@ -38,6 +38,14 @@ async function loadAudioDataProcessorModule(ctx: AudioContext): Promise<void> {
   await ctx.audioWorklet.addModule(new URL('../esm/runAudioDataProcessor.mjs', import.meta.url));
 }
 
+function createWorkletSourceNode(ctx: AudioContext, channelCount: number): AudioWorkletNode {
+  // Without `outputChannelCount` the output of a node without connected inputs has
+  // only one channel.
+  return new AudioWorkletNode(ctx, 'audio-data-source', {
+    outputChannelCount: [channelCount],
+  });
+}
+
 export class AudioMixer {
   private logger: Logger;
   private ctx: AudioContext;
@@ -95,8 +103,8 @@ export class AudioMixer {
     }
   }
 
-  public addWorkletInput(inputId: string): MessagePort {
-    const workletSourceNode = new AudioWorkletNode(this.ctx, 'audio-data-source');
+  public addWorkletInput(inputId: string, channelCount: number): MessagePort {
+    const workletSourceNode = createWorkletSourceNode(this.ctx, channelCount);
     const logger = this.logger;
     workletSourceNode.onprocessorerror = ev => {
       logger.warn(ev, 'audioWorklet error');
@@ -111,12 +119,13 @@ export class AudioMixer {
 
   public async addWorkletInputWithResample(
     inputId: string,
-    sampleRate: number
+    sampleRate: number,
+    channelCount: number
   ): Promise<MessagePort> {
     const resamplerContext = new AudioContext({ sampleRate });
     await loadAudioDataProcessorModule(resamplerContext);
     const mediaStreamDestinationNode = resamplerContext.createMediaStreamDestination();
-    const workletSourceNode = new AudioWorkletNode(resamplerContext, 'audio-data-source');
+    const workletSourceNode = createWorkletSourceNode(resamplerContext, channelCount);
     const logger = this.logger;
     workletSourceNode.onprocessorerror = ev => {
       logger.warn(ev, 'audioWorklet error');

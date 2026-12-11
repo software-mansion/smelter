@@ -37,10 +37,14 @@ export async function handleRegisterMp4Input(
   const metadata = await parseMp4(arrayBuffer);
 
   let messagePort;
-  if (metadata?.sampleRate === MAIN_SAMPLE_RATE) {
-    messagePort = ctx.audioMixer.addWorkletInput(inputId);
-  } else if (metadata?.sampleRate) {
-    messagePort = await ctx.audioMixer.addWorkletInputWithResample(inputId, metadata.sampleRate);
+  if (metadata.audio?.sampleRate === MAIN_SAMPLE_RATE) {
+    messagePort = ctx.audioMixer.addWorkletInput(inputId, metadata.audio.channelCount);
+  } else if (metadata.audio) {
+    messagePort = await ctx.audioMixer.addWorkletInputWithResample(
+      inputId,
+      metadata.audio.sampleRate,
+      metadata.audio.channelCount
+    );
   }
 
   return {
@@ -60,12 +64,19 @@ export async function handleRegisterMp4Input(
   };
 }
 
-async function parseMp4(buffer: ArrayBuffer): Promise<{ sampleRate?: number }> {
+type Mp4Metadata = {
+  audio?: {
+    sampleRate: number;
+    channelCount: number;
+  };
+};
+
+async function parseMp4(buffer: ArrayBuffer): Promise<Mp4Metadata> {
   (buffer as any).fileStart = 0;
 
   const file = MP4Box.createFile();
 
-  const result = new Promise<{ sampleRate?: number }>((res, rej) => {
+  const result = new Promise<Mp4Metadata>((res, rej) => {
     file.onReady = info => {
       try {
         res(parseMp4Info(info));
@@ -82,10 +93,15 @@ async function parseMp4(buffer: ArrayBuffer): Promise<{ sampleRate?: number }> {
   return result;
 }
 
-function parseMp4Info(info: MP4Box.MP4Info): { sampleRate?: number } {
+function parseMp4Info(info: MP4Box.MP4Info): Mp4Metadata {
   const audioTrack = info.audioTracks[0];
-  if (!audioTrack) {
+  if (!audioTrack?.audio.sample_rate) {
     return {};
   }
-  return { sampleRate: audioTrack.audio.sample_rate };
+  return {
+    audio: {
+      sampleRate: audioTrack.audio.sample_rate,
+      channelCount: audioTrack.audio.channel_count || 2,
+    },
+  };
 }
