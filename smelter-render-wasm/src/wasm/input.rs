@@ -33,19 +33,22 @@ impl RendererInputs {
         let pending_uploads = inputs
             .frames
             .into_iter()
-            .map(|input| match &input.frame {
-                InputFrameKind::VideoFrame(video_frame) => {
-                    let size = video_frame.size();
-                    let texture = self.ensure_texture(&input.id, &wgpu_ctx.device, size);
-                    (input, texture)
+            .map(|input| {
+                let size = match &input.frame {
+                    InputFrameKind::VideoFrame(video_frame) => video_frame.size()?,
+                    InputFrameKind::HtmlVideoElement(video_element) => video_element.size(),
+                };
+                // Creating a texture with zero size is a wgpu validation error, which panics.
+                if size.width == 0 || size.height == 0 {
+                    return Err(JsValue::from_str(&format!(
+                        "Input {} has an empty frame ({}x{}).",
+                        input.id, size.width, size.height
+                    )));
                 }
-                InputFrameKind::HtmlVideoElement(video_element) => {
-                    let size = video_element.size();
-                    let texture = self.ensure_texture(&input.id, &wgpu_ctx.device, size);
-                    (input, texture)
-                }
+                let texture = self.ensure_texture(&input.id, &wgpu_ctx.device, size);
+                Ok((input, texture))
             })
-            .collect::<Vec<_>>()
+            .collect::<Result<Vec<_>, JsValue>>()?
             .into_iter()
             .map(|(input, texture)| async {
                 let input_id = input.id.clone();
@@ -128,7 +131,7 @@ impl RendererInputs {
         texture: wgpu::Texture,
         pts: Duration,
     ) -> Result<Frame, JsValue> {
-        let size = video_frame.size();
+        let size = video_frame.size()?;
         let frame_data = get_frame_data(video_frame).await?;
 
         wgpu_ctx.queue.write_texture(
@@ -217,7 +220,7 @@ impl RendererInputs {
 }
 
 async fn get_frame_data(frame: web_sys::VideoFrame) -> Result<Vec<u8>, JsValue> {
-    let rect = frame.visible_rect().unwrap();
+    let rect = frame.visible_rect().ok_or_else(closed_frame_error)?;
 
     let rgba_layout = &[PlaneLayout::new(0, rect.width() as u32 * 4)];
 
@@ -230,10 +233,10 @@ async fn get_frame_data(frame: web_sys::VideoFrame) -> Result<Vec<u8>, JsValue> 
     let copy_promise = frame.copy_to_with_u8_slice_and_options(&mut buffer, &options);
 
     let plane_layouts = JsFuture::from(copy_promise).await?;
-    if !check_plane_layouts(
-        &js_sys::Array::of(rgba_layout),
-        plane_layouts.dyn_ref().unwrap(),
-    ) {
+    let layouts_match = plane_layouts
+        .dyn_ref()
+        .is_some_and(|layouts| check_plane_layouts(&js_sys::Array::of(rgba_layout), layouts));
+    if !layouts_match {
         error!(layouts = ?plane_layouts, frame = ?frame, "Copied frame's plane layouts do not match expected layouts")
     }
     Ok(buffer)
@@ -259,19 +262,23 @@ fn check_plane_layouts(
     true
 }
 
+fn closed_frame_error() -> JsValue {
+    JsValue::from_str("VideoFrame is closed.")
+}
+
 trait ExtVideoFrame {
-    fn size(&self) -> wgpu::Extent3d;
+    fn size(&self) -> Result<wgpu::Extent3d, JsValue>;
 }
 
 impl ExtVideoFrame for web_sys::VideoFrame {
-    fn size(&self) -> wgpu::Extent3d {
-        // `visible_rect` is `None` when frame is detached
-        let rect = self.visible_rect().unwrap();
-        wgpu::Extent3d {
+    fn size(&self) -> Result<wgpu::Extent3d, JsValue> {
+        // `visible_rect` is `None` when frame is closed
+        let rect = self.visible_rect().ok_or_else(closed_frame_error)?;
+        Ok(wgpu::Extent3d {
             width: rect.width() as u32,
             height: rect.height() as u32,
             depth_or_array_layers: 1,
-        }
+        })
     }
 }
 

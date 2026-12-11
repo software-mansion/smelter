@@ -26,7 +26,9 @@ impl RendererOutputs {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         for (id, frame) in outputs.frames.iter() {
             let FrameData::Rgba8UnormWgpuTexture(texture) = &frame.data else {
-                panic!("Expected Rgba8UnormWgpuTexture");
+                return Err(JsValue::from_str(
+                    "Expected output frame to be Rgba8UnormWgpuTexture.",
+                ));
             };
 
             let buffer = self
@@ -39,7 +41,11 @@ impl RendererOutputs {
         wgpu_ctx.queue.submit(Some(encoder.finish()));
 
         let mut pending_downloads = Vec::with_capacity(outputs.frames.len());
-        for (id, buffer) in self.buffers.iter_mut() {
+        for (id, frame) in outputs.frames.iter() {
+            // Buffer was created in the loop above.
+            let Some(buffer) = self.buffers.get(id) else {
+                continue;
+            };
             let (map_complete_sender, map_complete_receiver) = crossbeam_channel::bounded(1);
             buffer
                 .slice(..)
@@ -48,24 +54,40 @@ impl RendererOutputs {
                         error!("channel send error: {err}")
                     }
                 });
-            pending_downloads.push((id.clone(), map_complete_receiver));
+            pending_downloads.push((id, frame, buffer, map_complete_receiver));
         }
 
         wgpu_ctx
             .device
             .poll(wgpu::PollType::wait_indefinitely())
-            .unwrap();
+            .map_err(to_js_error)?;
 
-        let mut output_data = vec![];
-        for (id, map_complete_receiver) in pending_downloads {
-            map_complete_receiver.recv().unwrap().map_err(to_js_error)?;
-            let frame = outputs.frames.get(&id).unwrap();
-            let buffer = self.buffers.get(&id).unwrap();
-            output_data.push(Self::create_frame_object(&id, frame, buffer)?);
-            buffer.unmap();
+        let mut output_data = Vec::with_capacity(pending_downloads.len());
+        let mut first_error = None;
+        for (id, frame, buffer, map_complete_receiver) in pending_downloads {
+            let result = map_complete_receiver
+                .recv()
+                .map_err(to_js_error)
+                .and_then(|map_result| map_result.map_err(to_js_error))
+                .and_then(|()| {
+                    // Unmap even if reading fails, copying into a mapped buffer in the next
+                    // frame would be a validation error.
+                    let frame_object = Self::create_frame_object(id, frame, buffer);
+                    buffer.unmap();
+                    frame_object
+                });
+            match result {
+                Ok(frame_object) => output_data.push(frame_object),
+                Err(err) => {
+                    first_error.get_or_insert(err);
+                }
+            }
         }
 
-        Ok(output_data)
+        match first_error {
+            Some(err) => Err(err),
+            None => Ok(output_data),
+        }
     }
 
     pub fn remove_output(&mut self, output_id: &OutputId) {
@@ -77,7 +99,7 @@ impl RendererOutputs {
         frame: &Frame,
         buffer: &wgpu::Buffer,
     ) -> Result<OutputFrame, JsValue> {
-        let buffer_view = buffer.slice(..).get_mapped_range().unwrap();
+        let buffer_view = buffer.slice(..).get_mapped_range().map_err(to_js_error)?;
         let resolution = Resolution {
             width: frame.resolution.width,
             height: frame.resolution.height,
