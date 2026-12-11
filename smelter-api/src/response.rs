@@ -113,8 +113,8 @@ pub struct InputStatus {
     pub input_type: InputType,
 }
 
-/// Same values as `type` in the register input request. `raw_data` is used for inputs
-/// registered through the Rust API.
+/// Same values as `type` in the register input request. `encoded_data` and `raw_data` are
+/// used for inputs registered through the Rust API.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum InputType {
@@ -128,6 +128,7 @@ pub enum InputType {
     V4l2,
     #[serde(rename = "decklink")]
     DeckLink,
+    EncodedData,
     RawData,
 }
 
@@ -144,6 +145,7 @@ impl From<core::InputProtocolKind> for InputType {
             core::InputProtocolKind::V4l2 => Self::V4l2,
             core::InputProtocolKind::DeckLink => Self::DeckLink,
             core::InputProtocolKind::RawDataChannel => Self::RawData,
+            core::InputProtocolKind::EncodedDataChannel => Self::EncodedData,
         }
     }
 }
