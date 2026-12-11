@@ -39,6 +39,12 @@ impl TryFrom<WebRendererSpec> for smelter_render::RendererSpec {
     type Error = TypeError;
 
     fn try_from(spec: WebRendererSpec) -> Result<Self, Self::Error> {
+        if spec.url.contains('\0') {
+            return Err(TypeError::new(
+                "Web renderer \"url\" must not contain NUL characters.",
+            ));
+        }
+
         let embedding_method = match spec.embedding_method {
             Some(WebEmbeddingMethod::ChromiumEmbedding) => {
                 web_renderer::WebEmbeddingMethod::ChromiumEmbedding

@@ -12,8 +12,8 @@ pub struct ProcessMessage {
 
 impl ProcessMessage {
     pub fn new(name: &str) -> Self {
-        let name = CefString::new_raw(name);
-        let inner = unsafe { libcef_sys::cef_process_message_create(&name) };
+        let name = CefString::new(name);
+        let inner = unsafe { libcef_sys::cef_process_message_create(name.raw()) };
         Self {
             inner: CefRc::new(inner),
         }
@@ -40,9 +40,9 @@ impl ProcessMessage {
         unsafe {
             let args = self.arg_list();
             let set_string = (*args.get_weak()).set_string.unwrap();
-            let data = CefString::new_raw(data);
+            let data = CefString::new(&data);
 
-            if set_string(args.get_weak(), index, &data) != 1 {
+            if set_string(args.get_weak(), index, data.raw()) != 1 {
                 return Err(ProcessMessageError::WriteFailed {
                     ty: "string",
                     index,

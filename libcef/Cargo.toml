@@ -9,7 +9,6 @@ license-file = "../LICENSE"
 [dependencies]
 libcef-sys = { path = "libcef-sys" }
 thiserror = { workspace = true }
-widestring = "1.0.2"
 anyhow = { workspace = true }
 tracing = { workspace = true }
 

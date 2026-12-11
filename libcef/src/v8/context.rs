@@ -43,11 +43,18 @@ impl V8Context {
         unsafe {
             let ctx = self.inner.get_weak_with_validation()?;
             let eval = (*ctx).eval.unwrap();
-            let code = CefString::new_raw(code);
+            let code = CefString::new(code);
             let mut retval: *mut libcef_sys::cef_v8_value_t = std::ptr::null_mut();
             let mut exception: *mut libcef_sys::cef_v8_exception_t = std::ptr::null_mut();
 
-            eval(ctx, &code, std::ptr::null(), 0, &mut retval, &mut exception);
+            eval(
+                ctx,
+                code.raw(),
+                std::ptr::null(),
+                0,
+                &mut retval,
+                &mut exception,
+            );
             if !exception.is_null() {
                 let get_message = (*exception).get_message.unwrap();
                 let message = CefString::from_userfree(get_message(exception));
