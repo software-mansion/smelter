@@ -224,7 +224,7 @@ export class Mp4Demuxer implements EncodedSource {
 
 function parseMp4AudioInfo(file: MP4File, track: MP4AudioTrack): Mp4Metadata['audio'] {
   const durationMs = (track.movie_duration / track.movie_timescale) * 1000;
-  const codecDescription = getAudioCodecDescription(file, track.id);
+  const codecDescription = getAudioCodecDescription(file, track);
 
   const decoderConfig: AudioDecoderConfig = {
     codec: track.codec,
@@ -284,14 +284,15 @@ function getCodecDescription(file: MP4File, trackId: number): Uint8Array {
   throw new Error('Codec description not found');
 }
 
-function getAudioCodecDescription(file: MP4File, trackId: number): Uint8Array {
-  const track = file.getTrackById(trackId);
+function getAudioCodecDescription(file: MP4File, audioTrack: MP4AudioTrack): Uint8Array {
+  const track = file.getTrackById(audioTrack.id);
   if (!track) {
     throw new Error('Track does not exist');
   }
 
   for (const sampleEntry of track.mdia.minf.stbl.stsd.entries) {
-    const esDescriptors = (sampleEntry as any).esds.esd.descs;
+    // Only MPEG-4 audio (mp4a) sample entries have an esds box.
+    const esDescriptors = (sampleEntry as any).esds?.esd?.descs;
     if (esDescriptors) {
       for (const decoderConfig of esDescriptors) {
         // 0x04 is the DecoderConfigDescrTag
@@ -310,5 +311,7 @@ function getAudioCodecDescription(file: MP4File, trackId: number): Uint8Array {
     }
   }
 
-  throw new Error('Codec description not found');
+  throw new Error(
+    `Unsupported audio codec "${audioTrack.codec}" in MP4 file. Only AAC audio is supported.`
+  );
 }
