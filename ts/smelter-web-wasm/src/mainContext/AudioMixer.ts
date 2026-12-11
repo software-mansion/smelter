@@ -228,7 +228,7 @@ export class AudioMixerOutput<OutputNode extends AudioNode = AudioNode> {
   private gainFromLastUpdate(inputId: string): number {
     const lastUpdate = this.lastUpdate.find(update => update.input_id === inputId);
     if (lastUpdate) {
-      return lastUpdate.volume || 1.0;
+      return lastUpdate.volume ?? 1.0;
     }
     return 0.0;
   }
@@ -253,7 +253,7 @@ export class AudioMixerOutput<OutputNode extends AudioNode = AudioNode> {
     this.lastUpdate = inputConfig;
     for (const [inputId, input] of Object.entries(this.inputs)) {
       const config = inputConfig.find(input => input.input_id === inputId);
-      input.gainNode.gain.value = config?.volume || 0;
+      input.gainNode.gain.value = config ? (config.volume ?? 1.0) : 0;
     }
   }
 
