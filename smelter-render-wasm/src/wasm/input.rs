@@ -2,7 +2,7 @@ use std::{collections::HashMap, time::Duration};
 
 use futures::future::join_all;
 use smelter_render::{Frame, FrameData, FrameSet, InputId};
-use tracing::error;
+use tracing::{error, warn};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{PlaneLayout, VideoFrameCopyToOptions, VideoPixelFormat};
@@ -30,38 +30,39 @@ impl RendererInputs {
         wgpu_ctx: &WgpuCtx,
         inputs: InputFrameSet,
     ) -> Result<FrameSet<InputId>, JsValue> {
+        // Errors are handled per input. A frame that fails to upload is skipped, so a single
+        // broken input does not stop rendering of all outputs.
         let pending_uploads = inputs
             .frames
             .into_iter()
-            .map(|input| {
-                let size = match &input.frame {
-                    InputFrameKind::VideoFrame(video_frame) => video_frame.size()?,
-                    InputFrameKind::HtmlVideoElement(video_element) => video_element.size(),
-                };
-                // Creating a texture with zero size is a wgpu validation error, which panics.
-                if size.width == 0 || size.height == 0 {
-                    return Err(JsValue::from_str(&format!(
-                        "Input {} has an empty frame ({}x{}).",
-                        input.id, size.width, size.height
-                    )));
+            .filter_map(|input| match self.input_texture(&wgpu_ctx.device, &input) {
+                Ok(texture) => Some((input, texture)),
+                Err(err) => {
+                    warn!(input_id = %input.id, ?err, "Failed to prepare input texture.");
+                    None
                 }
-                let texture = self.ensure_texture(&input.id, &wgpu_ctx.device, size);
-                Ok((input, texture))
             })
-            .collect::<Result<Vec<_>, JsValue>>()?
+            .collect::<Vec<_>>()
             .into_iter()
             .map(|(input, texture)| async {
                 let input_id = input.id.clone();
-                let frame =
+                let result =
                     RendererInputs::upload_frame(wgpu_ctx, input, texture, self.use_copy_external)
-                        .await?;
-                Ok((input_id, frame))
+                        .await;
+                (input_id, result)
             });
 
         let mut frames = join_all(pending_uploads)
             .await
             .into_iter()
-            .collect::<Result<HashMap<_, _>, JsValue>>()?;
+            .filter_map(|(input_id, result)| match result {
+                Ok(frame) => Some((input_id, frame)),
+                Err(err) => {
+                    warn!(%input_id, ?err, "Failed to upload input frame.");
+                    None
+                }
+            })
+            .collect::<HashMap<_, _>>();
 
         // TODO: MP4 are not calculated correctly, so we are resetting
         // them to the same value as set for now
@@ -180,6 +181,25 @@ impl RendererInputs {
             data: FrameData::Rgba8UnormWgpuTexture(texture),
             pts,
         })
+    }
+
+    fn input_texture(
+        &mut self,
+        device: &wgpu::Device,
+        input: &InputFrame,
+    ) -> Result<wgpu::Texture, JsValue> {
+        let size = match &input.frame {
+            InputFrameKind::VideoFrame(video_frame) => video_frame.size()?,
+            InputFrameKind::HtmlVideoElement(video_element) => video_element.size(),
+        };
+        // Creating a texture with zero size is a wgpu validation error, which panics.
+        if size.width == 0 || size.height == 0 {
+            return Err(JsValue::from_str(&format!(
+                "Input frame has zero size ({}x{}).",
+                size.width, size.height
+            )));
+        }
+        Ok(self.ensure_texture(&input.id, device, size))
     }
 
     pub fn remove_input(&mut self, input_id: &InputId) {
