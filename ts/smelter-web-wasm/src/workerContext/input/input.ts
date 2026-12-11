@@ -4,7 +4,6 @@ import type { InputAudioData, InputVideoFrame, InternalVideoFrame } from './fram
 import { MediaStreamInput } from './MediaStreamInput';
 import type { RegisterInput } from '../../workerApi';
 import type { Logger } from 'pino';
-import { assert } from '../../utils';
 import type { AsyncMessagePort } from '../../audioWorkletContext/bridge';
 import type { AudioWorkletMessage } from '../../audioWorkletContext/workletApi';
 import type { WorkloadBalancer } from '../queue';
@@ -90,7 +89,7 @@ export async function createInput(
     await source.init();
     return new QueuedInput(inputId, source, inputLogger);
   } else if (request.type === 'stream') {
-    assert(request.videoStream);
+    // Audio is handled on the main thread, so `videoStream` is missing for audio-only streams.
     return new MediaStreamInput(inputId, request.videoStream);
   }
   throw new Error(`Unknown input type ${(request as any).type}`);
