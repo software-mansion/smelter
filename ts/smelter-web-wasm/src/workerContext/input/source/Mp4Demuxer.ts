@@ -290,20 +290,19 @@ function getAudioCodecDescription(file: MP4File, trackId: number): Uint8Array {
     throw new Error('Track does not exist');
   }
 
-  for (const entry of track.mdia.minf.stbl.stsd.entries) {
-    const descs = (entry as any).esds.esd.descs;
-    if (descs) {
-      for (const entry of descs) {
-        const descs = entry.descs;
+  for (const sampleEntry of track.mdia.minf.stbl.stsd.entries) {
+    const esDescriptors = (sampleEntry as any).esds.esd.descs;
+    if (esDescriptors) {
+      for (const decoderConfig of esDescriptors) {
         // 0x04 is the DecoderConfigDescrTag
-        const correctTag = entry.tag === 0x04;
+        const correctTag = decoderConfig.tag === 0x04;
         // 0x40 is the Audio OTI, per table 5 of ISO 14496-1
-        const correctOti = entry.oti === 0x40;
-        if (correctTag && correctOti && descs) {
-          for (const entry of descs) {
-            // 0x05 is the DecSpecificInfoTag
-            if (entry.tag == 0x05 && entry.data) {
-              return entry.descs.data;
+        const correctOti = decoderConfig.oti === 0x40;
+        if (correctTag && correctOti && decoderConfig.descs) {
+          for (const decoderSpecificInfo of decoderConfig.descs) {
+            // 0x05 is the DecSpecificInfoTag, its payload is the AudioSpecificConfig
+            if (decoderSpecificInfo.tag === 0x05 && decoderSpecificInfo.data) {
+              return decoderSpecificInfo.data;
             }
           }
         }
