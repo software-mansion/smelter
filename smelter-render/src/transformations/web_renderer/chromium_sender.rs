@@ -4,18 +4,18 @@ use crate::{
     RendererId, Resolution, scene::ComponentId, state::node_texture::NodeTexture,
     transformations::web_renderer::chromium_context::ChromiumContext,
 };
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::Sender;
 use tracing::error;
 
 use super::{
-    WebRendererSpec, browser_client::BrowserClient, chromium_sender_thread::ChromiumSenderThread,
+    WebRendererSpec,
+    browser_client::BrowserClient,
+    chromium_sender_thread::{ChromiumSenderThread, ChromiumSenderThreadError},
 };
 
 #[derive(Debug)]
 pub(super) struct ChromiumSender {
     message_sender: Sender<ChromiumSenderMessage>,
-    /// Used for synchronizing buffer map and unmap operations
-    unmap_signal_receiver: Receiver<()>,
 }
 
 impl Drop for ChromiumSender {
@@ -34,7 +34,6 @@ impl ChromiumSender {
         browser_client: BrowserClient,
     ) -> Self {
         let (message_sender, message_receiver) = crossbeam_channel::unbounded();
-        let (unmap_signal_sender, unmap_signal_receiver) = crossbeam_channel::bounded(0);
 
         ChromiumSenderThread::new(
             chromium_context,
@@ -42,14 +41,10 @@ impl ChromiumSender {
             spec,
             browser_client,
             message_receiver,
-            unmap_signal_sender,
         )
         .spawn();
 
-        Self {
-            message_sender,
-            unmap_signal_receiver,
-        }
+        Self { message_sender }
     }
 
     pub fn embed_sources(
@@ -76,6 +71,8 @@ impl ChromiumSender {
             .map_err(|_| ChromiumSenderError::MessageChannelDisconnected)
     }
 
+    /// Copies the mapped `buffer` to the shared memory of the source. Blocks until the copy
+    /// finishes or fails, so the caller can unmap `buffer` once this returns, even on error.
     pub fn update_shared_memory(
         &self,
         source_idx: usize,
@@ -87,15 +84,21 @@ impl ChromiumSender {
             buffer,
             size,
         };
+        let (reply_sender, reply_receiver) = crossbeam_channel::bounded(1);
 
         self.message_sender
-            .send(ChromiumSenderMessage::UpdateSharedMemory(info))
+            .send(ChromiumSenderMessage::UpdateSharedMemory {
+                info,
+                reply: reply_sender,
+            })
             .map_err(|_| ChromiumSenderError::MessageChannelDisconnected)?;
 
-        // Wait until buffer unmap is possible
-        self.unmap_signal_receiver
+        // The sender thread replies after it stops reading the buffer. If it dies without
+        // replying, `reply_sender` is dropped and `recv` returns an error instead of blocking.
+        reply_receiver
             .recv()
-            .map_err(|_| ChromiumSenderError::MessageChannelDisconnected)
+            .map_err(|_| ChromiumSenderError::MessageChannelDisconnected)?
+            .map_err(ChromiumSenderError::UpdateSharedMemoryFailed)
     }
 
     pub fn request_frame_positions(
@@ -116,7 +119,10 @@ pub(super) enum ChromiumSenderMessage {
     EnsureSharedMemory {
         resolutions: Vec<Option<Resolution>>,
     },
-    UpdateSharedMemory(UpdateSharedMemoryInfo),
+    UpdateSharedMemory {
+        info: UpdateSharedMemoryInfo,
+        reply: Sender<Result<(), ChromiumSenderThreadError>>,
+    },
     GetFramePositions {
         children_ids: Vec<ComponentId>,
     },
@@ -133,4 +139,7 @@ pub(super) struct UpdateSharedMemoryInfo {
 pub enum ChromiumSenderError {
     #[error("Chromium message channel is disconnected")]
     MessageChannelDisconnected,
+
+    #[error("Failed to copy source frame to shared memory")]
+    UpdateSharedMemoryFailed(#[source] ChromiumSenderThreadError),
 }

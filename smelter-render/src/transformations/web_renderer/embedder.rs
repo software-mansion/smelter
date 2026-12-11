@@ -84,9 +84,16 @@ impl EmbeddingHelper {
             .device
             .poll(wgpu::PollType::wait_indefinitely())?;
 
+        // Finish every download even if one fails, so that no buffer is left mapped. A mapped
+        // buffer can't be used in the next frame's `copy_to_buffer`.
+        let mut result = Ok(());
         for pending in pending_downloads {
-            pending()?;
+            let pending_result = pending();
+            if result.is_ok() {
+                result = pending_result;
+            }
         }
+        result?;
 
         self.chromium_sender
             .embed_sources(sources, embedding_data.children_ids.clone())
@@ -110,11 +117,14 @@ impl EmbeddingHelper {
         move || {
             r.recv().unwrap()?;
 
-            self.chromium_sender
-                .update_shared_memory(source_idx, buffer.clone(), size)?;
+            // `update_shared_memory` returns only after the sender thread stopped reading the
+            // buffer, so it's safe to unmap it, also on error.
+            let result =
+                self.chromium_sender
+                    .update_shared_memory(source_idx, buffer.clone(), size);
             buffer.unmap();
 
-            Ok(())
+            Ok(result?)
         }
     }
 }

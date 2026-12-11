@@ -4,7 +4,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::Receiver;
 use tracing::error;
 
 use crate::error::ErrorStack;
@@ -27,7 +27,6 @@ pub(super) struct ChromiumSenderThread {
     browser_client: BrowserClient,
 
     message_receiver: Receiver<ChromiumSenderMessage>,
-    unmap_signal_sender: Sender<()>,
 }
 
 impl ChromiumSenderThread {
@@ -37,7 +36,6 @@ impl ChromiumSenderThread {
         spec: &WebRendererSpec,
         browser_client: BrowserClient,
         message_receiver: Receiver<ChromiumSenderMessage>,
-        unmap_signal_sender: Sender<()>,
     ) -> Self {
         Self {
             chromium_context,
@@ -45,7 +43,6 @@ impl ChromiumSenderThread {
             web_renderer_id: instance_id.clone(),
             browser_client,
             message_receiver,
-            unmap_signal_sender,
         }
     }
 
@@ -76,8 +73,14 @@ impl ChromiumSenderThread {
                 ChromiumSenderMessage::EnsureSharedMemory { resolutions } => {
                     self.ensure_shared_memory(&mut state, resolutions)
                 }
-                ChromiumSenderMessage::UpdateSharedMemory(info) => {
-                    self.update_shared_memory(&mut state, info)
+                ChromiumSenderMessage::UpdateSharedMemory { info, reply } => {
+                    // Always reply, also on error: the render thread is blocked until it gets
+                    // the reply and only then unmaps the buffer. The error is reported there.
+                    let result = self.update_shared_memory(&mut state, info);
+                    if reply.send(result).is_err() {
+                        error!("Failed to reply to shared memory update: receiver dropped");
+                    }
+                    Ok(())
                 }
                 ChromiumSenderMessage::GetFramePositions { children_ids } => {
                     self.get_frame_positions(&state, children_ids)
@@ -183,16 +186,13 @@ impl ChromiumSenderThread {
         let shared_memory = state.shared_memory(info.source_idx)?;
 
         // Writes buffer data to shared memory
-        {
-            let range = info.buffer.slice(..).get_mapped_range().unwrap();
-            let chunks = range.chunks((pad_to_256(4 * info.size.width)) as usize);
-            for (i, chunk) in chunks.enumerate() {
-                let bytes_len = (4 * info.size.width) as usize;
-                shared_memory.write(&chunk[..bytes_len], i * bytes_len)?;
-            }
+        let range = info.buffer.slice(..).get_mapped_range().unwrap();
+        let chunks = range.chunks((pad_to_256(4 * info.size.width)) as usize);
+        for (i, chunk) in chunks.enumerate() {
+            let bytes_len = (4 * info.size.width) as usize;
+            shared_memory.write(&chunk[..bytes_len], i * bytes_len)?;
         }
 
-        self.unmap_signal_sender.send(()).unwrap();
         Ok(())
     }
 
@@ -251,7 +251,7 @@ impl ThreadState {
 }
 
 #[derive(Debug, thiserror::Error)]
-enum ChromiumSenderThreadError {
+pub enum ChromiumSenderThreadError {
     #[error("Browser is no longer alive")]
     BrowserNotAlive(#[from] libcef::BrowserError),
 
