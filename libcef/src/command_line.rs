@@ -8,30 +8,30 @@ pub struct CommandLine(pub(crate) *mut libcef_sys::cef_command_line_t);
 
 impl CommandLine {
     pub fn append_switch(&mut self, name: &str) {
-        let name = CefString::new_raw(name);
+        let name = CefString::new(name);
         unsafe {
             let cmd = &mut *self.0;
             let append_switch = cmd.append_switch.unwrap();
-            append_switch(self.0, &name);
+            append_switch(self.0, name.raw());
         }
     }
 
     pub fn append_switch_with_value(&mut self, name: &str, value: &str) {
-        let name = CefString::new_raw(name);
-        let value = CefString::new_raw(value);
+        let name = CefString::new(name);
+        let value = CefString::new(value);
         unsafe {
             let cmd = &mut *self.0;
             let append_switch_with_value = cmd.append_switch_with_value.unwrap();
-            append_switch_with_value(self.0, &name, &value);
+            append_switch_with_value(self.0, name.raw(), value.raw());
         }
     }
 
     pub fn has_switch(&self, name: &str) -> bool {
-        let name = CefString::new_raw(name);
+        let name = CefString::new(name);
         unsafe {
             let cmd = &mut *self.0;
             let has_switch = cmd.has_switch.unwrap();
-            has_switch(self.0, &name) == 1
+            has_switch(self.0, name.raw()) == 1
         }
     }
 }

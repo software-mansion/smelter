@@ -19,9 +19,9 @@ impl V8Function {
     where
         F: Fn(&[V8Value]) -> Result<V8Value, NativeFunctionError> + 'static,
     {
-        let name = CefString::new_raw(name);
+        let name = CefString::new(name);
         let handler = CefRefData::new_ptr(V8Handler(func));
-        let inner = unsafe { libcef_sys::cef_v8_value_create_function(&name, handler) };
+        let inner = unsafe { libcef_sys::cef_v8_value_create_function(name.raw(), handler) };
 
         Self(CefRc::new(inner))
     }
@@ -145,8 +145,7 @@ impl<F: Fn(&[V8Value]) -> Result<V8Value, NativeFunctionError>> V8Handler<F> {
                     *retval = v;
                 }
                 Err(err) => {
-                    let err_msg = CefString::new_raw(err.to_string());
-                    *exception = err_msg;
+                    CefString::write_to(&err.to_string(), exception);
                     return HANDLED;
                 }
             }

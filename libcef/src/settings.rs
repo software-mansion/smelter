@@ -1,7 +1,5 @@
 use std::{env, os::raw::c_int, path::PathBuf};
 
-use libcef_sys::_cef_string_utf16_t;
-
 use crate::cef_string::CefString;
 
 pub const PROCESS_HELPER_PATH_ENV: &str = "SMELTER_PROCESS_HELPER_PATH";
@@ -22,16 +20,25 @@ pub struct Settings {
     pub background_color: u32,
 }
 
-impl Settings {
-    pub fn into_raw(self) -> libcef_sys::cef_settings_t {
-        let (main_path, helper_path) = executables_paths();
+/// [`libcef_sys::cef_settings_t`] together with the strings it points to.
+pub(crate) struct RawSettings {
+    pub raw: libcef_sys::cef_settings_t,
+    _strings: Vec<CefString>,
+}
 
-        libcef_sys::cef_settings_t {
+impl Settings {
+    pub(crate) fn into_raw(self) -> RawSettings {
+        let (main_bundle_path, helper_path) = executables_paths();
+        let root_cache_path = CefString::new(&self.root_cache_path.display().to_string());
+
+        let raw = libcef_sys::cef_settings_t {
             size: std::mem::size_of::<libcef_sys::cef_settings_t>(),
             no_sandbox: true as c_int,
-            browser_subprocess_path: helper_path,
+            browser_subprocess_path: *helper_path.raw(),
             framework_dir_path: CefString::empty_raw(),
-            main_bundle_path: main_path,
+            main_bundle_path: main_bundle_path
+                .as_ref()
+                .map_or_else(CefString::empty_raw, |path| *path.raw()),
             chrome_policy_id: CefString::empty_raw(),
             chrome_app_icon_id: 0,
             disable_signal_handlers: false as c_int,
@@ -40,7 +47,7 @@ impl Settings {
             windowless_rendering_enabled: self.windowless_rendering_enabled as c_int,
             command_line_args_disabled: false as c_int,
             cache_path: CefString::empty_raw(),
-            root_cache_path: CefString::new_raw(self.root_cache_path.display().to_string()),
+            root_cache_path: *root_cache_path.raw(),
             persist_session_cookies: false as c_int,
             user_agent: CefString::empty_raw(),
             user_agent_product: CefString::empty_raw(),
@@ -58,6 +65,12 @@ impl Settings {
             cookieable_schemes_list: CefString::empty_raw(),
             cookieable_schemes_exclude_defaults: false as c_int,
             use_views_default_popup: false as c_int,
+        };
+
+        let strings = [Some(root_cache_path), Some(helper_path), main_bundle_path];
+        RawSettings {
+            raw,
+            _strings: strings.into_iter().flatten().collect(),
         }
     }
 }
@@ -75,22 +88,21 @@ pub enum LogSeverity {
     Disable = libcef_sys::cef_log_severity_t_LOGSEVERITY_DISABLE,
 }
 
+/// Returns `(main_bundle_path, browser_subprocess_path)`.
 #[cfg(target_os = "linux")]
-fn executables_paths() -> (_cef_string_utf16_t, _cef_string_utf16_t) {
+fn executables_paths() -> (Option<CefString>, CefString) {
     let browser_subprocess_path = env::var(PROCESS_HELPER_PATH_ENV).unwrap_or_else(|_| {
         let current_exe = env::current_exe().unwrap();
         let current_dir = current_exe.parent().unwrap();
         current_dir.join("process_helper").display().to_string()
     });
 
-    (
-        CefString::empty_raw(),
-        CefString::new_raw(browser_subprocess_path),
-    )
+    (None, CefString::new(&browser_subprocess_path))
 }
 
+/// Returns `(main_bundle_path, browser_subprocess_path)`.
 #[cfg(target_os = "macos")]
-fn executables_paths() -> (_cef_string_utf16_t, _cef_string_utf16_t) {
+fn executables_paths() -> (Option<CefString>, CefString) {
     use std::path::PathBuf;
 
     let current_exe = env::current_exe().unwrap();
@@ -107,7 +119,7 @@ fn executables_paths() -> (_cef_string_utf16_t, _cef_string_utf16_t) {
         .join("smelter Helper");
 
     (
-        CefString::new_raw(main_bundle_path.display().to_string()),
-        CefString::new_raw(browser_subprocess_path.display().to_string()),
+        Some(CefString::new(&main_bundle_path.display().to_string())),
+        CefString::new(&browser_subprocess_path.display().to_string()),
     )
 }

@@ -40,11 +40,18 @@ impl Context {
         Self::configure_api_version();
 
         let mut main_args = MainArgs::from_program_args();
+        // `settings` owns the strings `settings.raw` points to, so it must live until
+        // `cef_initialize` returns.
         let settings = settings.into_raw();
         let app = CefRefData::new_ptr(AppWrapper::new(app));
 
         let init_result = unsafe {
-            libcef_sys::cef_initialize(main_args.raw_mut(), &settings, app, std::ptr::null_mut())
+            libcef_sys::cef_initialize(
+                main_args.raw_mut(),
+                &settings.raw,
+                app,
+                std::ptr::null_mut(),
+            )
         };
 
         if init_result != 1 {
@@ -104,8 +111,7 @@ impl Context {
         settings: BrowserSettings,
         url: &str,
     ) -> Result<Browser, ContextError> {
-        // `CefString::new_raw` panics on interior NUL. This function is usually called from a CEF
-        // task (`extern "C"`), where a panic aborts the whole process.
+        // A URL with NUL is never valid, so fail early with a clear error.
         if url.contains('\0') {
             return Err(ContextError::UrlContainsNul);
         }
@@ -113,12 +119,12 @@ impl Context {
         let client = CefRefData::new_ptr(ClientWrapper::new(client));
         let window_info = window_info.into_raw();
         let settings = settings.into_raw();
-        let url = CefString::new_raw(url);
+        let url = CefString::new(url);
         let browser = unsafe {
             libcef_sys::cef_browser_host_create_browser_sync(
                 &window_info,
                 client,
-                &url,
+                url.raw(),
                 &settings,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
