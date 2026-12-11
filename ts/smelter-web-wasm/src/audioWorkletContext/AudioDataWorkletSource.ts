@@ -63,7 +63,9 @@ export class AudioDataWorkletSource extends AudioWorkletProcessor {
       output.forEach((buffer: Float32Array, channelIndex) => {
         let offset = 0;
         for (const chunk of chunks) {
-          const channel = chunk[channelIndex];
+          // Output should have the same channel count as the source, but if it does not, reuse
+          // the last channel (e.g. mono source duplicated on all output channels).
+          const channel = chunk[Math.min(channelIndex, chunk.length - 1)];
           buffer.set(channel, offset);
           offset += channel.length;
         }
