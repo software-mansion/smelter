@@ -1,4 +1,8 @@
-use std::{any::Any, collections::HashMap, sync::Arc};
+use std::{
+    any::Any,
+    collections::HashMap,
+    sync::{Arc, atomic::Ordering},
+};
 
 use crate::backends::vulkan::wrappers::VideoSession;
 
@@ -30,6 +34,12 @@ pub(crate) struct Task {
     pub(super) write_versions: HashMap<SubresourceKey, (StepId, u32)>,
     pub(super) submitted: bool,
     pub(super) next_step: u32,
+}
+
+impl Drop for Task {
+    fn drop(&mut self) {
+        self.context.open.store(false, Ordering::Relaxed);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,12 +258,6 @@ impl Task {
     }
 
     pub(super) fn release_open_sessions(&self) {
-        todo!()
-    }
-}
-
-impl Drop for Task {
-    fn drop(&mut self) {
         todo!()
     }
 }

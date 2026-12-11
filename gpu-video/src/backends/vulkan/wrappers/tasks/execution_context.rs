@@ -1,5 +1,5 @@
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -7,6 +7,8 @@ use std::{
     },
     time::Duration,
 };
+
+use crate::backends::vulkan::wrappers::tasks::{DeclaredResource, wgpu_interop};
 
 use super::{Completion, ExecError, Executor, Task, TaskError};
 
@@ -75,16 +77,60 @@ impl ExecutionContext {
         Ok(Task::new(self.executor.clone(), self.shared.clone()))
     }
 
-    pub(crate) fn submit(&mut self, g: Task) -> Result<Completion, TaskError> {
-        todo!()
+    pub(crate) fn submit(&mut self, mut task: Task) -> Result<Completion, TaskError> {
+        if self.shared.id != task.context.id {
+            return Err(TaskError::WrongExecutionContext);
+        }
+        if let Some(label) = task.unfinished {
+            return Err(TaskError::UnfinishedStep(label));
+        }
+        if !task.host_reads.is_empty() && task.on_complete.is_none() {
+            return Err(TaskError::HostReadNeverConsumed);
+        }
+
+        #[cfg(feature = "wgpu")]
+        if let Some(import) = task.import.as_mut() {
+            wgpu_interop::run_import(import)?;
+        }
+
+        let mut images = Vec::new();
+        let mut buffers = Vec::new();
+        for step in task.steps.iter() {
+            for access in step.accesses.iter() {
+                match access.resource {
+                    DeclaredResource::Image { range, .. } => images.push(range.image),
+                    DeclaredResource::Buffer(buffer_range) => buffers.push(buffer_range),
+                    DeclaredResource::Query { .. } => {}
+                }
+            }
+        }
+
+        images.sort_by(|img1, img2| img1.image.cmp(&img2.image));
+        images.dedup_by_key(|img| img.image);
+        buffers.sort_by(|buf1, buf2| buf1.buffer.buffer.cmp(&buf2.buffer.buffer));
+        buffers.dedup_by_key(|buf| buf.buffer.buffer);
+
+        let image_guards = images
+            .iter()
+            .map(|img| (img.key(), img.state().lock()))
+            .collect::<HashMap<_, _>>();
+        let buffer_guards = buffers
+            .iter()
+            .map(|buf| (buf.key(), buf.buffer.state().lock()))
+            .collect::<HashMap<_, _>>();
+
+        Ok()
     }
 
     pub(crate) fn wait_idle(&mut self, timeout: Duration) -> Result<(), TaskError> {
-        todo!()
-    }
-
-    pub(crate) fn in_flight(&self) -> usize {
-        todo!()
+        if self.executor.on_waiter_thread() {
+            return Err(TaskError::CalledOnWaiterThread);
+        }
+        while self.in_flight.len() > 0 {
+            self.wait_for_oldest(timeout)?;
+            self.shared.check_poison()?;
+        }
+        Ok(())
     }
 
     fn wait_for_slot(&mut self) -> Result<(), TaskError> {
@@ -92,19 +138,21 @@ impl ExecutionContext {
             return Err(TaskError::CalledOnWaiterThread);
         }
         while self.in_flight.len() >= self.max_in_flight.max(1) {
-            self.receive_one(Duration::MAX)?;
+            self.wait_for_oldest(Duration::MAX)?;
             self.shared.check_poison()?;
         }
         Ok(())
     }
 
-    fn receive_one(&mut self, timeout: Duration) -> Result<(), TaskError> {
+    fn wait_for_oldest(&mut self, timeout: Duration) -> Result<(), TaskError> {
         let Some(task) = self.in_flight.front() else {
             return Ok(());
         };
         match task.recv_timeout(timeout) {
             Ok(outcome) => {
-                self.apply_outcome(Ok(outcome));
+                if let Err(ExecError::CallbackPanicked) = outcome {
+                    self.shared.poison(ExecError::CallbackPanicked);
+                }
                 self.in_flight.pop_front();
                 Ok(())
             }
@@ -114,14 +162,6 @@ impl ExecutionContext {
                 Err(TaskError::WaiterThreadDied)
             }
         }
-    }
-
-    fn apply_outcome(&self, outcome: Result<Result<(), ExecError>, std::sync::mpsc::RecvError>) {
-        todo!()
-    }
-
-    fn check_phase_zero(&self, g: &Task) -> Result<(), TaskError> {
-        todo!()
     }
 
     fn submit_locked(&mut self, g: &mut Task) -> Result<SubmittedTask, TaskError> {

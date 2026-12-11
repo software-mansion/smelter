@@ -170,7 +170,6 @@ impl From<ExecError> for TaskError {
     fn from(e: ExecError) -> Self {
         match e {
             ExecError::PartialSubmit => TaskError::PartialSubmit,
-            ExecError::DeviceLost => TaskError::DeviceLost,
             ExecError::CallbackPanicked => TaskError::CallbackPanicked,
         }
     }

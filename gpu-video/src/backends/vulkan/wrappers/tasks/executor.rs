@@ -86,6 +86,10 @@ impl Executor {
         role: Role,
         label: &str,
     ) -> Result<QueueBinding, TaskError> {
+        if role == Role::Wgpu {
+            return Err(TaskError::NoCommandPool);
+        }
+
         let queue = self.pick_queue(role)?;
         let timeline = Arc::new(Timeline::new(self.device.clone(), label)?);
         let pool = Arc::new(CommandBufferPool::new(

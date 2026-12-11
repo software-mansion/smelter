@@ -14,7 +14,6 @@ pub(crate) type Outcome<'a> = Result<&'a TaskResults, ExecError>;
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ExecError {
     PartialSubmit,
-    DeviceLost,
     CallbackPanicked,
 }
 
