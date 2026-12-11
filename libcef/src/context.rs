@@ -104,6 +104,12 @@ impl Context {
         settings: BrowserSettings,
         url: &str,
     ) -> Result<Browser, ContextError> {
+        // `CefString::new_raw` panics on interior NUL. This function is usually called from a CEF
+        // task (`extern "C"`), where a panic aborts the whole process.
+        if url.contains('\0') {
+            return Err(ContextError::UrlContainsNul);
+        }
+
         let client = CefRefData::new_ptr(ClientWrapper::new(client));
         let window_info = window_info.into_raw();
         let settings = settings.into_raw();
@@ -162,4 +168,7 @@ pub enum ContextError {
 
     #[error("Failed to start browser session")]
     StartBrowserFailed,
+
+    #[error("URL must not contain NUL characters")]
+    UrlContainsNul,
 }
