@@ -4,6 +4,7 @@ use utoipa::ToSchema;
 
 mod audio_mixer;
 mod decklink;
+mod encoded_data;
 mod hls;
 mod moq_client;
 mod mp4;
@@ -17,6 +18,7 @@ mod whip;
 
 pub use audio_mixer::*;
 pub use decklink::*;
+pub use encoded_data::*;
 pub use hls::*;
 pub use moq_client::*;
 pub use mp4::*;
@@ -43,4 +45,5 @@ pub enum InputStatsReport {
     #[serde(rename = "decklink")]
     DeckLink(DeckLinkInputStatsReport),
     RawData(RawDataInputStatsReport),
+    EncodedData(EncodedDataInputStatsReport),
 }

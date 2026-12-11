@@ -67,6 +67,7 @@ pub enum InputProtocolKind {
     V4l2,
     DeckLink,
     RawDataChannel,
+    EncodedDataChannel,
 }
 
 impl fmt::Display for InputProtocolKind {
@@ -82,6 +83,7 @@ impl fmt::Display for InputProtocolKind {
             InputProtocolKind::V4l2 => write!(f, "v4l2"),
             InputProtocolKind::DeckLink => write!(f, "decklink"),
             InputProtocolKind::RawDataChannel => write!(f, "raw_data_channel"),
+            InputProtocolKind::EncodedDataChannel => write!(f, "encoded_data_channel"),
         }
     }
 }
