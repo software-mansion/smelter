@@ -12,7 +12,7 @@ use decklink::{
 use smelter_render::{FrameData, FramePreProcessor, Resolution, error::ErrorStack};
 use tracing::{Span, debug, info, trace, warn};
 
-use crate::pipeline::decklink::format::{BitDepth, Colorspace, Format};
+use crate::pipeline::decklink::format::Format;
 use crate::queue::QueueSender;
 
 use crate::prelude::*;
@@ -31,7 +31,7 @@ pub(super) struct ChannelCallbackAdapter {
     input: Weak<decklink::Input>,
     sync_point: Instant,
     stream_offset: Mutex<Option<Timestamp>>,
-    last_format: Mutex<Format>,
+    format: Mutex<Format>,
 }
 
 impl ChannelCallbackAdapter {
@@ -42,7 +42,7 @@ impl ChannelCallbackAdapter {
         audio_sender: Option<QueueSender<InputAudioSamples>>,
         side_channel_enabled: bool,
         input: Weak<decklink::Input>,
-        initial_format: Format,
+        format: Format,
     ) -> Self {
         let frame_pre_processor =
             side_channel_enabled.then(|| Mutex::new(FramePreProcessor::new(ctx.wgpu_ctx.clone())));
@@ -54,7 +54,7 @@ impl ChannelCallbackAdapter {
             input,
             sync_point: ctx.queue_ctx.sync_point,
             stream_offset: Mutex::new(None),
-            last_format: Mutex::new(initial_format),
+            format: Mutex::new(format),
         }
     }
 
@@ -249,36 +249,23 @@ impl ChannelCallbackAdapter {
 
         let mode = display_mode.display_mode_type()?;
 
-        let new_format = Format::from_mode_change(mode, flags);
-        let last_format = *self.last_format.lock().unwrap();
-        if new_format == last_format {
-            // skip if format is the same, otherwise this callback will be triggered
-            // in the loop
+        let pixel_format = if flags.format_y_cb_cr_422 {
+            PixelFormat::Format8BitYUV
+        } else if flags.format_rgb_444 {
+            PixelFormat::Format8BitBGRA
+        } else {
+            return Ok(());
+        };
+        let format = Format {
+            display_mode: mode,
+            pixel_format,
+        };
+        if format == *self.format.lock().unwrap() {
             return Ok(());
         }
-        *self.last_format.lock().unwrap() = new_format;
-
-        let pixel_format = match new_format.colorspace {
-            Colorspace::YCbCr422 => {
-                if new_format.bit_depth != BitDepth::Depth8Bit {
-                    warn!(
-                        "Format changed to {:?}. Forcing 8-bit.",
-                        new_format.bit_depth
-                    )
-                }
-                PixelFormat::Format8BitYUV
-            }
-            Colorspace::RGB444 => {
-                if new_format.bit_depth != BitDepth::Depth8Bit {
-                    warn!(
-                        "Format changed to {:?}. Forcing 8-bit.",
-                        new_format.bit_depth
-                    )
-                }
-                PixelFormat::Format8BitBGRA
-            }
-            Colorspace::Unknown => return Ok(()),
-        };
+        if !flags.bit_depth_8 {
+            warn!(?flags, "Signal deeper than 8-bit. Forcing 8-bit.");
+        }
 
         info!(?pixel_format, ?flags, ?mode, "Detected new input format");
 
@@ -293,6 +280,7 @@ impl ChannelCallbackAdapter {
         )?;
         input.flush_streams()?;
         input.start_streams()?;
+        *self.format.lock().unwrap() = format;
 
         // it will reset on the next packet
         *self.stream_offset.lock().unwrap() = None;
