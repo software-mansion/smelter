@@ -1,21 +1,78 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, MutexGuard},
+};
 
 use ash::vk;
 
-use crate::backends::vulkan::wrappers::Device;
+use crate::backends::vulkan::wrappers::{Device, tasks::DeclaredResource};
 
 use super::{
     Access, AccessRecord, HostReadDecl, Step, SubresourceKey, SubresourceState, Task, TaskError,
     Timeline,
 };
 
-pub(super) struct Snapshot {
+pub(super) struct Snapshot<'a> {
+    locks: Vec<MutexGuard<'a, Box<[SubresourceState]>>>,
     pub(super) states: HashMap<SubresourceKey, SubresourceState>,
 }
 
-impl Snapshot {
-    pub(super) fn capture(task: &Task) -> Self {
-        todo!()
+impl<'a> Snapshot<'a> {
+    pub(super) fn capture(task: &'a Task) -> Self {
+        let mut images = Vec::new();
+        let mut buffers = Vec::new();
+        for step in task.steps.iter() {
+            for access in step.accesses.iter() {
+                match &access.resource {
+                    DeclaredResource::Image { range, .. } => images.push(&range.image),
+                    DeclaredResource::Buffer(buffer_range) => buffers.push(buffer_range),
+                    DeclaredResource::Query { .. } => {}
+                }
+            }
+        }
+
+        images.sort_by(|img1, img2| img1.image.cmp(&img2.image));
+        images.dedup_by_key(|img| img.image);
+        buffers.sort_by(|buf1, buf2| buf1.buffer.buffer.cmp(&buf2.buffer.buffer));
+        buffers.dedup_by_key(|buf| buf.buffer.buffer);
+
+        let image_guards = images
+            .iter()
+            .map(|img| (img.key(), img.state().lock()))
+            .collect::<HashMap<_, _>>();
+        let buffer_guards = buffers
+            .iter()
+            .map(|buf| (buf.key(), buf.buffer.state().lock()))
+            .collect::<HashMap<_, _>>();
+
+        let mut states = HashMap::new();
+        for step in task.steps.iter() {
+            for access in step.accesses.iter() {
+                let Some(key) = access.resource.key() else {
+                    continue;
+                };
+                if states.contains_key(&key) {
+                    continue;
+                }
+
+                let state = match &access.resource {
+                    DeclaredResource::Image { range, .. } => {
+                        image_guards[&range.image.key()][range.layer as usize].clone()
+                    }
+                    DeclaredResource::Buffer(buffer_range) => {
+                        buffer_guards[&buffer_range.key()][0].clone()
+                    }
+                    DeclaredResource::Query { .. } => continue,
+                };
+                states.insert(key, state);
+            }
+        }
+
+        let locks = image_guards
+            .into_values()
+            .chain(buffer_guards.into_values())
+            .collect();
+        Self { locks, states }
     }
 
     pub(super) fn apply_commit(&mut self, step: &Step, value: u64) {

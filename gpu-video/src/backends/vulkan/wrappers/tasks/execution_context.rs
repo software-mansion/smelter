@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use crate::backends::vulkan::wrappers::tasks::{DeclaredResource, wgpu_interop};
+use crate::backends::vulkan::wrappers::tasks::{DeclaredResource, derive::Snapshot, wgpu_interop};
 
 use super::{Completion, ExecError, Executor, Task, TaskError};
 
@@ -93,31 +93,7 @@ impl ExecutionContext {
             wgpu_interop::run_import(import)?;
         }
 
-        let mut images = Vec::new();
-        let mut buffers = Vec::new();
-        for step in task.steps.iter() {
-            for access in step.accesses.iter() {
-                match access.resource {
-                    DeclaredResource::Image { range, .. } => images.push(range.image),
-                    DeclaredResource::Buffer(buffer_range) => buffers.push(buffer_range),
-                    DeclaredResource::Query { .. } => {}
-                }
-            }
-        }
-
-        images.sort_by(|img1, img2| img1.image.cmp(&img2.image));
-        images.dedup_by_key(|img| img.image);
-        buffers.sort_by(|buf1, buf2| buf1.buffer.buffer.cmp(&buf2.buffer.buffer));
-        buffers.dedup_by_key(|buf| buf.buffer.buffer);
-
-        let image_guards = images
-            .iter()
-            .map(|img| (img.key(), img.state().lock()))
-            .collect::<HashMap<_, _>>();
-        let buffer_guards = buffers
-            .iter()
-            .map(|buf| (buf.key(), buf.buffer.state().lock()))
-            .collect::<HashMap<_, _>>();
+        let snapshot = Snapshot::capture(&task);
 
         Ok()
     }
