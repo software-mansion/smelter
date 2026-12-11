@@ -188,6 +188,11 @@ class InnerInstance {
     outputId: string,
     request: CoreOutput.RegisterOutputRequest
   ): Promise<RegisterOutputResponse | undefined> {
+    // Check before any side effects, handlers below would override audio mixer state
+    // of the existing output.
+    if (this.outputs[outputId]) {
+      throw new Error(`Output "${outputId}" already exists`);
+    }
     const { output, result, workerMessage } = await handleRegisterOutputRequest(
       this.ctx,
       outputId,
@@ -212,6 +217,11 @@ class InnerInstance {
     inputId: string,
     request: CoreInput.RegisterInputRequest
   ): Promise<{ video_duration_ms?: number; audio_duration_ms?: number }> {
+    // Check before any side effects, handlers below would override audio mixer state
+    // of the existing input.
+    if (this.inputs[inputId]) {
+      throw new Error(`Input "${inputId}" already exists`);
+    }
     const { input, workerMessage } = await handleRegisterInputRequest(this.ctx, inputId, request);
     let result;
     try {
