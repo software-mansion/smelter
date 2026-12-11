@@ -57,7 +57,7 @@ impl TryFrom<InputFrameSet> for wasm::InputFrameSet {
             js_sys::Reflect::get(&value.obj, &"frames".into())?.dyn_into::<js_sys::Array>()?;
 
         Ok(Self {
-            pts: Duration::from_secs_f64(pts_ms / 1000.0),
+            pts: pts_from_ms(pts_ms)?,
             frames: frames
                 .into_iter()
                 .map(wasm::InputFrame::try_from)
@@ -96,10 +96,16 @@ impl TryFrom<JsValue> for wasm::InputFrame {
 
         Ok(Self {
             id,
-            pts: Duration::from_secs_f64(pts_ms / 1000.0),
+            pts: pts_from_ms(pts_ms)?,
             frame,
         })
     }
+}
+
+/// `Duration::from_secs_f64` panics on negative, NaN or infinite values.
+fn pts_from_ms(pts_ms: f64) -> Result<Duration, JsValue> {
+    Duration::try_from_secs_f64(pts_ms / 1000.0)
+        .map_err(|err| JsValue::from_str(&format!("Invalid ptsMs value {pts_ms}: {err}")))
 }
 
 impl From<wasm::OutputFrameSet> for OutputFrameSet {
