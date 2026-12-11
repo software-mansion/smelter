@@ -52,7 +52,7 @@ export async function handleRegisterCameraInput(
         inputId,
         input: {
           type: 'stream',
-          videoStream: videoTrackProcessor.readable,
+          videoStream: videoTrackProcessor?.readable,
         },
       },
       transferable,

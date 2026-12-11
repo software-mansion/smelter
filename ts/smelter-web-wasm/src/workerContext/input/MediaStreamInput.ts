@@ -11,25 +11,29 @@ export class MediaStreamInput implements Input {
   private inputId: InputId;
 
   private frame?: InputVideoFrameRef;
-  private reader: ReadableStreamDefaultReader<VideoFrame>;
+  private reader?: ReadableStreamDefaultReader<VideoFrame>;
   private readInterval?: Interval;
 
   private receivedEos: boolean = false;
   private sentEos: boolean = false;
   private sentFirstFrame: boolean = false;
 
-  public constructor(inputId: InputId, source: ReadableStream) {
-    this.reader = source.getReader();
+  public constructor(inputId: InputId, source?: ReadableStream) {
+    this.reader = source?.getReader();
     this.inputId = inputId;
   }
 
   public start(): InputStartResult {
+    const reader = this.reader;
+    if (!reader) {
+      return {};
+    }
     let readPromise: Promise<ReadableStreamReadResult<VideoFrame>> | undefined;
     this.readInterval = setInterval(async () => {
       if (readPromise) {
         return;
       }
-      readPromise = this.reader.read();
+      readPromise = reader.read();
       const readResult = await readPromise;
       if (readResult.value) {
         if (this.frame) {
