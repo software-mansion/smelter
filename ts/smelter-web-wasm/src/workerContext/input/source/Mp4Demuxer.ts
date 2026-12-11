@@ -60,8 +60,12 @@ export class Mp4Demuxer implements EncodedSource {
     this.audioChunks = new Queue();
 
     this.file = MP4Box.createFile();
+    let settled = false;
+    let rejectReady: ((err: Error) => void) | undefined;
     this.readyPromise = new Promise<Mp4Metadata>((res, rej) => {
+      rejectReady = rej;
       this.file.onReady = info => {
+        settled = true;
         try {
           res(this.parseMp4Info(info));
         } catch (err: any) {
@@ -69,6 +73,7 @@ export class Mp4Demuxer implements EncodedSource {
         }
       };
       this.file.onError = (error: string) => {
+        settled = true;
         this.logger.error(`MP4Demuxer error: ${error}`);
         rej(new Error(error));
       };
@@ -102,7 +107,12 @@ export class Mp4Demuxer implements EncodedSource {
     const mp4Data = data as MP4ArrayBuffer;
     mp4Data.fileStart = 0;
 
+    // The whole file is appended at once, so `onReady` or `onError` is called synchronously
+    // if the file is a valid MP4.
     this.file.appendBuffer(mp4Data);
+    if (!settled) {
+      rejectReady?.(new Error('Failed to parse MP4 file: "moov" box not found.'));
+    }
   }
 
   public async init(): Promise<void> {

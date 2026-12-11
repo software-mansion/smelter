@@ -29,6 +29,11 @@ export async function handleRegisterMp4Input(
     arrayBuffer = await request.blob.arrayBuffer();
   } else if (request.url) {
     const response = await fetch(request.url);
+    if (!response.ok) {
+      throw new Error(
+        `Failed to fetch MP4 file from ${request.url}: ${response.status} ${response.statusText}`
+      );
+    }
     arrayBuffer = await response.arrayBuffer();
   } else {
     throw new Error('mp4 URL or Blob is required');
@@ -76,8 +81,10 @@ async function parseMp4(buffer: ArrayBuffer): Promise<Mp4Metadata> {
 
   const file = MP4Box.createFile();
 
+  let settled = false;
   const result = new Promise<Mp4Metadata>((res, rej) => {
     file.onReady = info => {
+      settled = true;
       try {
         res(parseMp4Info(info));
       } catch (err: any) {
@@ -85,11 +92,17 @@ async function parseMp4(buffer: ArrayBuffer): Promise<Mp4Metadata> {
       }
     };
     file.onError = (error: string) => {
+      settled = true;
       rej(new Error(error));
     };
   });
 
+  // The whole file is appended at once, so `onReady` or `onError` is called synchronously
+  // if the file is a valid MP4.
   file.appendBuffer(buffer as any);
+  if (!settled) {
+    throw new Error('Failed to parse MP4 file: "moov" box not found.');
+  }
   return result;
 }
 
