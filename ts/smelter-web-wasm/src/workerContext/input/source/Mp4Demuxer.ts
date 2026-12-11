@@ -46,7 +46,6 @@ export class Mp4Demuxer implements EncodedSource {
   private videoTrackFinished: boolean = false;
 
   private audioChunks: Queue<EncodedAudioChunk>;
-  // @ts-ignore
   private audioTrackFinished: boolean = false;
 
   private firstVideoChunkPromise: Promise<void>;
@@ -146,7 +145,7 @@ export class Mp4Demuxer implements EncodedSource {
     const chunk = this.audioChunks.pop();
     if (chunk) {
       return { type: 'chunk', chunk };
-    } else if (this.videoTrackFinished) {
+    } else if (this.audioTrackFinished) {
       return { type: 'eos' };
     }
     return;
