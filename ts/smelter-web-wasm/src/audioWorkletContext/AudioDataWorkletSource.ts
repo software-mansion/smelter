@@ -63,8 +63,9 @@ export class AudioDataWorkletSource extends AudioWorkletProcessor {
       output.forEach((buffer: Float32Array, channelIndex) => {
         let offset = 0;
         for (const chunk of chunks) {
-          buffer.set(chunk[channelIndex], offset);
-          offset += chunk.length;
+          const channel = chunk[channelIndex];
+          buffer.set(channel, offset);
+          offset += channel.length;
         }
       });
     }
