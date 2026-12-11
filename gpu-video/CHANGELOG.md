@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+### ✨ New features
+- Added support for different output byte stream formats ([#2360](https://github.com/software-mansion/smelter/pull/2360) by @noituri)
 
 ### 🐛 Bug fixes
 - Fix Vulkan H.264 decoding dropping pictures on NVIDIA Blackwell GPUs when stale bytes followed the last slice in the bitstream buffer ([#2357](https://github.com/software-mansion/smelter/pull/2357) by @michael-dm)

@@ -71,7 +71,8 @@ impl BytesEncoderH264 {
         self.encoder.flush()
     }
 
-    /// Retrieve encoded SPS NAL units from the video session parameters, in Annex B.
+    /// Retrieve encoded SPS NAL units from the video session parameters, in Annex B, or
+    /// with 2-byte length prefixes for AVCC output.
     ///
     /// Useful when `inline_stream_params` is `false` and the parameters need to be
     /// sent out-of-band (e.g. in RTMP or MP4 headers).
@@ -83,7 +84,8 @@ impl BytesEncoderH264 {
         self.encoder.sps()
     }
 
-    /// Retrieve encoded PPS NAL units from the video session parameters, in Annex B.
+    /// Retrieve encoded PPS NAL units from the video session parameters, in Annex B, or
+    /// with 2-byte length prefixes for AVCC output.
     ///
     /// Useful when `inline_stream_params` is `false` and the parameters need to be
     /// sent out-of-band (e.g. in RTMP or MP4 headers).
@@ -129,7 +131,8 @@ impl BytesEncoderH265 {
         self.encoder.flush()
     }
 
-    /// Retrieve encoded VPS NAL units from the video session parameters, in Annex B.
+    /// Retrieve encoded VPS NAL units from the video session parameters, in Annex B, or
+    /// with 2-byte length prefixes for HVCC output.
     ///
     /// Useful when `inline_stream_params` is `false` and the parameters need to be
     /// sent out-of-band (e.g. in RTMP or MP4 headers).
@@ -141,7 +144,8 @@ impl BytesEncoderH265 {
         self.encoder.vps()
     }
 
-    /// Retrieve encoded SPS NAL units from the video session parameters, in Annex B.
+    /// Retrieve encoded SPS NAL units from the video session parameters, in Annex B, or
+    /// with 2-byte length prefixes for HVCC output.
     ///
     /// Useful when `inline_stream_params` is `false` and the parameters need to be
     /// sent out-of-band (e.g. in RTMP or MP4 headers).
@@ -153,7 +157,8 @@ impl BytesEncoderH265 {
         self.encoder.sps()
     }
 
-    /// Retrieve encoded PPS NAL units from the video session parameters, in Annex B.
+    /// Retrieve encoded PPS NAL units from the video session parameters, in Annex B, or
+    /// with 2-byte length prefixes for HVCC output.
     ///
     /// Useful when `inline_stream_params` is `false` and the parameters need to be
     /// sent out-of-band (e.g. in RTMP or MP4 headers).

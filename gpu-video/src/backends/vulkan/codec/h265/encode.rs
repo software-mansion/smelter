@@ -6,20 +6,21 @@ use crate::{
     backends::vulkan::vulkan_encoder::VulkanEncoderError,
     backends::vulkan::{
         codec::{
-            EncodeCodec,
+            EncodeCodec, annexb_nalu_to_length_prefixed,
             h265::{
                 H265Codec, H265VkParameters,
                 parameters::{
                     VkH265PictureParameterSet, VkH265SequenceParameterSet, VkH265VideoParameterSet,
                 },
             },
+            nalu_to_u16_length_prefixed,
         },
         vulkan_device::caps::{
             NativeEncodeProfileCapabilities, NativeEncodeQualityLevelProperties,
         },
         wrappers::ProfileInfo,
     },
-    parameters::RateControl,
+    parameters::{OutputBytestreamFormatH265, RateControl},
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -365,11 +366,47 @@ impl EncodeCodec for H265Codec {
             .std_sps_id(0)
             .std_pps_id(0)
     }
-    fn codec_write_parameters_info_all() -> Self::CodecWriteParametersInfo {
-        Self::CodecWriteParametersInfo {
-            write_vps: true,
-            write_sps: true,
-            write_pps: true,
+    type OutputBytestreamFormat = OutputBytestreamFormatH265;
+    fn codec_write_parameters_info_all(
+        format: Self::OutputBytestreamFormat,
+    ) -> Vec<Self::CodecWriteParametersInfo> {
+        match format {
+            OutputBytestreamFormatH265::AnnexB => {
+                vec![Self::CodecWriteParametersInfo {
+                    write_vps: true,
+                    write_sps: true,
+                    write_pps: true,
+                }]
+            }
+            OutputBytestreamFormatH265::Hvcc => vec![
+                Self::CodecWriteParametersInfo {
+                    write_vps: true,
+                    write_sps: false,
+                    write_pps: false,
+                },
+                Self::CodecWriteParametersInfo {
+                    write_vps: false,
+                    write_sps: true,
+                    write_pps: false,
+                },
+                Self::CodecWriteParametersInfo {
+                    write_vps: false,
+                    write_sps: false,
+                    write_pps: true,
+                },
+            ],
+        }
+    }
+    fn convert_output_bytestream(format: Self::OutputBytestreamFormat, data: &mut Vec<u8>) {
+        match format {
+            OutputBytestreamFormatH265::AnnexB => {}
+            OutputBytestreamFormatH265::Hvcc => annexb_nalu_to_length_prefixed(data),
+        }
+    }
+    fn convert_stream_parameters(format: Self::OutputBytestreamFormat, data: &mut Vec<u8>) {
+        match format {
+            OutputBytestreamFormatH265::AnnexB => {}
+            OutputBytestreamFormatH265::Hvcc => nalu_to_u16_length_prefixed(data),
         }
     }
 

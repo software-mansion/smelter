@@ -7,41 +7,24 @@ pub(crate) mod decoder_instructions;
 #[cfg(supported)]
 pub(crate) mod reference_manager;
 
+pub mod h26x {
+    pub(crate) fn to_length_prefixed_nalu(nalu: &mut [u8]) {
+        let len = nalu.len();
+        nalu[..4].copy_from_slice(&(len as u32 - 4).to_be_bytes());
+    }
+}
+
 pub mod h264 {
     use super::au_splitter::AUSplitter;
+    use super::h26x::to_length_prefixed_nalu;
     use super::nalu_parser::NalParser;
     use super::nalu_splitter::NALUSplitter;
+    use crate::parameters::{InputBytestreamFormatH264, OutputBytestreamFormatH264};
 
     pub use super::au_splitter::AccessUnit;
     pub use super::nalu_parser::{Nalu, ParsedNalu};
     #[cfg(feature = "expose-parsers")]
     pub use h264_reader::nal as nal_types;
-
-    /// Format of the H.264 bytestream fed to the parser
-    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum InputBytestreamFormatH264 {
-        /// NAL units are separated by start codes (`0x000001` or `0x00000001`)
-        #[default]
-        AnnexB,
-
-        /// Each NAL unit is prefixed with its length as a 1, 2 or 4-byte big-endian integer.
-        ///
-        /// The prefix length is stored in the `lengthSizeMinusOne` field of the `AVCDecoderConfigurationRecord`
-        /// (the `avcC` box in MP4, `CodecPrivate` in Matroska, the AVC sequence header in RTMP).
-        /// In practice the prefix is almost always 4 bytes long.
-        Avcc { prefix_length: AvccPrefixLength },
-    }
-
-    /// Format of the H.264 bytestream produced by the parser
-    #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum OutputBytestreamFormatH264 {
-        /// Each NAL unit is prefixed with a `0x00000001` start code
-        #[default]
-        AnnexB,
-
-        /// Each NAL unit is prefixed with its length as a 4-byte big-endian integer.
-        Avcc,
-    }
 
     /// Byte length of the NAL unit length prefix in AVCC streams
     #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,11 +138,6 @@ pub mod h264 {
         }
     }
 
-    fn to_avcc(nalu: &mut [u8]) {
-        let len = nalu.len();
-        nalu[..4].copy_from_slice(&(len as u32 - 4).to_be_bytes());
-    }
-
     fn parsed_nalu_to_struct(
         mut parsed_nalu: ParsedNalu,
         mut nalu_bytes: Vec<u8>,
@@ -167,9 +145,9 @@ pub mod h264 {
         pts: Option<u64>,
     ) -> Nalu {
         if output_format == OutputBytestreamFormatH264::Avcc {
-            to_avcc(&mut nalu_bytes);
+            to_length_prefixed_nalu(&mut nalu_bytes);
             if let ParsedNalu::Slice(ref mut slice) = parsed_nalu {
-                to_avcc(&mut slice.rbsp_bytes);
+                to_length_prefixed_nalu(&mut slice.rbsp_bytes);
             }
         }
 

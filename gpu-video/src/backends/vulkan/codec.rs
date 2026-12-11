@@ -11,12 +11,13 @@ use crate::{
     backends::vulkan::vulkan_encoder::FullEncoderParameters,
     backends::vulkan::wrappers::ProfileInfo,
     parameters::RateControl,
+    parser::h26x::to_length_prefixed_nalu,
 };
 
 pub(crate) mod h264;
 pub(crate) mod h265;
 
-pub(crate) trait EncodeCodec: Codec {
+pub(crate) trait EncodeCodec: Codec + Send + 'static {
     fn profile_info<'a>(params: &FullEncoderParameters<Self>) -> ProfileInfo<'a>;
     fn encode_profile_capabilities(
         caps: &Self::NativeEncodeCodecCapabilities,
@@ -102,7 +103,13 @@ pub(crate) trait EncodeCodec: Codec {
     fn codec_session_parameters_get_info<'a>(
         info: Self::CodecWriteParametersInfo,
     ) -> Self::CodecEncodeSessionParametersGetInfo<'a>;
-    fn codec_write_parameters_info_all() -> Self::CodecWriteParametersInfo;
+
+    type OutputBytestreamFormat: Copy + Default + std::fmt::Debug + Send + 'static;
+    fn codec_write_parameters_info_all(
+        format: Self::OutputBytestreamFormat,
+    ) -> Vec<Self::CodecWriteParametersInfo>;
+    fn convert_output_bytestream(format: Self::OutputBytestreamFormat, data: &mut Vec<u8>);
+    fn convert_stream_parameters(format: Self::OutputBytestreamFormat, data: &mut Vec<u8>);
 
     fn resolve_idr_period<'a>(
         quality_level_properties: &Self::CodecSpecificEncodeQualityLevelProperties<'a>,
@@ -178,4 +185,18 @@ pub(crate) trait CodecSpecificEncoderQualityLevelProperties:
     std::fmt::Debug + Clone + Default + vk::ExtendsVideoEncodeQualityLevelPropertiesKHR
 {
     fn zeroed(&self) -> bool;
+}
+
+pub(crate) fn annexb_nalu_to_length_prefixed(nalu: &mut Vec<u8>) {
+    if nalu.starts_with(&[0, 0, 1]) {
+        nalu.insert(0, 0);
+    }
+    to_length_prefixed_nalu(nalu);
+}
+
+pub(crate) fn nalu_to_u16_length_prefixed(nalu: &mut Vec<u8>) {
+    let start_code_len = if nalu.starts_with(&[0, 0, 1]) { 3 } else { 4 };
+    nalu.drain(..start_code_len - 2);
+    let length = (nalu.len() - 2) as u16;
+    nalu[..2].copy_from_slice(&length.to_be_bytes());
 }
