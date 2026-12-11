@@ -158,10 +158,10 @@ export class QueuedInput implements Input {
   }
 
   private newFrameRef(frame: InternalVideoFrame): QueueFrame {
-    if (!this.firstFrameTimeMs) {
+    if (this.firstFrameTimeMs === undefined) {
       this.firstFrameTimeMs = Date.now();
     }
-    if (!this.firstFramePtsMs) {
+    if (this.firstFramePtsMs === undefined) {
       this.firstFramePtsMs = frame.ptsMs;
     }
     frame.ptsMs = frame.ptsMs - this.firstFramePtsMs;
@@ -199,7 +199,7 @@ export class QueuedInput implements Input {
   }
 
   private queuePtsToInputPts(queuePts: number): number {
-    assert(this.firstFrameTimeMs);
+    assert(this.firstFrameTimeMs !== undefined);
     // TODO: handle before start
     const offsetMs = this.firstFrameTimeMs - this.queueStartTimeMs;
     return queuePts - offsetMs;
