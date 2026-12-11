@@ -57,12 +57,20 @@ export default class Mp4Source implements QueuedInputSource {
   }
 
   public nextFrame(): VideoFramePayload | undefined {
-    assert(this.videoDecoder, 'Decoder was not initialized, call init() first.');
+    assert(this.metadata, 'Source was not initialized, call init() first.');
+    if (!this.videoDecoder) {
+      // MP4 file without a video track
+      return { type: 'eos' };
+    }
     return this.videoDecoder.nextFrame();
   }
 
   public nextBatch(): AudioDataPayload | undefined {
-    assert(this.audioDecoder, 'Decoder was not initialized, call init() first.');
+    assert(this.metadata, 'Source was not initialized, call init() first.');
+    if (!this.audioDecoder) {
+      // MP4 file without an audio track
+      return { type: 'eos' };
+    }
     return this.audioDecoder.nextBatch();
   }
 
@@ -74,7 +82,7 @@ export default class Mp4Source implements QueuedInputSource {
   }
 
   public close(): void {
-    assert(this.videoDecoder, 'Decoder was not initialized, call init() first.');
-    this.videoDecoder.close();
+    this.videoDecoder?.close();
+    this.audioDecoder?.close();
   }
 }
