@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use smelter_render::InputId;
-use tracing::error;
+use tracing::{error, warn};
 use wasm_bindgen::prelude::*;
 
 use crate::wasm::{self, InputFrameKind};
@@ -56,12 +56,22 @@ impl TryFrom<InputFrameSet> for wasm::InputFrameSet {
         let frames =
             js_sys::Reflect::get(&value.obj, &"frames".into())?.dyn_into::<js_sys::Array>()?;
 
+        // Invalid frame is skipped, so a single broken input does not stop rendering of all
+        // outputs.
+        let frames = frames
+            .into_iter()
+            .filter_map(|frame| match wasm::InputFrame::try_from(frame) {
+                Ok(frame) => Some(frame),
+                Err(err) => {
+                    warn!(?err, "Invalid input frame, skipping.");
+                    None
+                }
+            })
+            .collect();
+
         Ok(Self {
             pts: pts_from_ms(pts_ms)?,
-            frames: frames
-                .into_iter()
-                .map(wasm::InputFrame::try_from)
-                .collect::<Result<Vec<_>, JsValue>>()?,
+            frames,
         })
     }
 }
