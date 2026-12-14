@@ -47,7 +47,7 @@ export async function handleRegisterStreamInput(
         inputId,
         input: {
           type: 'stream',
-          videoStream: videoTrackProcessor.readable,
+          videoStream: videoTrackProcessor?.readable,
         },
       },
       transferable,

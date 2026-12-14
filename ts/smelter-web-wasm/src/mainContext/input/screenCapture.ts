@@ -53,7 +53,7 @@ export async function handleRegisterScreenCaptureInput(
         inputId,
         input: {
           type: 'stream',
-          videoStream: videoTrackProcessor.readable,
+          videoStream: videoTrackProcessor?.readable,
         },
       },
       transferable,

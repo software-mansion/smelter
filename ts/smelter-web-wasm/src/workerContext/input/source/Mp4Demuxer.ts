@@ -46,7 +46,6 @@ export class Mp4Demuxer implements EncodedSource {
   private videoTrackFinished: boolean = false;
 
   private audioChunks: Queue<EncodedAudioChunk>;
-  // @ts-ignore
   private audioTrackFinished: boolean = false;
 
   private firstVideoChunkPromise: Promise<void>;
@@ -61,8 +60,12 @@ export class Mp4Demuxer implements EncodedSource {
     this.audioChunks = new Queue();
 
     this.file = MP4Box.createFile();
+    let settled = false;
+    let rejectReady: ((err: Error) => void) | undefined;
     this.readyPromise = new Promise<Mp4Metadata>((res, rej) => {
+      rejectReady = rej;
       this.file.onReady = info => {
+        settled = true;
         try {
           res(this.parseMp4Info(info));
         } catch (err: any) {
@@ -70,6 +73,7 @@ export class Mp4Demuxer implements EncodedSource {
         }
       };
       this.file.onError = (error: string) => {
+        settled = true;
         this.logger.error(`MP4Demuxer error: ${error}`);
         rej(new Error(error));
       };
@@ -103,7 +107,12 @@ export class Mp4Demuxer implements EncodedSource {
     const mp4Data = data as MP4ArrayBuffer;
     mp4Data.fileStart = 0;
 
+    // The whole file is appended at once, so `onReady` or `onError` is called synchronously
+    // if the file is a valid MP4.
     this.file.appendBuffer(mp4Data);
+    if (!settled) {
+      rejectReady?.(new Error('Failed to parse MP4 file: "moov" box not found.'));
+    }
   }
 
   public async init(): Promise<void> {
@@ -146,7 +155,7 @@ export class Mp4Demuxer implements EncodedSource {
     const chunk = this.audioChunks.pop();
     if (chunk) {
       return { type: 'chunk', chunk };
-    } else if (this.videoTrackFinished) {
+    } else if (this.audioTrackFinished) {
       return { type: 'eos' };
     }
     return;
@@ -224,7 +233,7 @@ export class Mp4Demuxer implements EncodedSource {
 
 function parseMp4AudioInfo(file: MP4File, track: MP4AudioTrack): Mp4Metadata['audio'] {
   const durationMs = (track.movie_duration / track.movie_timescale) * 1000;
-  const codecDescription = getAudioCodecDescription(file, track.id);
+  const codecDescription = getAudioCodecDescription(file, track);
 
   const decoderConfig: AudioDecoderConfig = {
     codec: track.codec,
@@ -284,26 +293,26 @@ function getCodecDescription(file: MP4File, trackId: number): Uint8Array {
   throw new Error('Codec description not found');
 }
 
-function getAudioCodecDescription(file: MP4File, trackId: number): Uint8Array {
-  const track = file.getTrackById(trackId);
+function getAudioCodecDescription(file: MP4File, audioTrack: MP4AudioTrack): Uint8Array {
+  const track = file.getTrackById(audioTrack.id);
   if (!track) {
     throw new Error('Track does not exist');
   }
 
-  for (const entry of track.mdia.minf.stbl.stsd.entries) {
-    const descs = (entry as any).esds.esd.descs;
-    if (descs) {
-      for (const entry of descs) {
-        const descs = entry.descs;
+  for (const sampleEntry of track.mdia.minf.stbl.stsd.entries) {
+    // Only MPEG-4 audio (mp4a) sample entries have an esds box.
+    const esDescriptors = (sampleEntry as any).esds?.esd?.descs;
+    if (esDescriptors) {
+      for (const decoderConfig of esDescriptors) {
         // 0x04 is the DecoderConfigDescrTag
-        const correctTag = entry.tag === 0x04;
+        const correctTag = decoderConfig.tag === 0x04;
         // 0x40 is the Audio OTI, per table 5 of ISO 14496-1
-        const correctOti = entry.oti === 0x40;
-        if (correctTag && correctOti && descs) {
-          for (const entry of descs) {
-            // 0x05 is the DecSpecificInfoTag
-            if (entry.tag == 0x05 && entry.data) {
-              return entry.descs.data;
+        const correctOti = decoderConfig.oti === 0x40;
+        if (correctTag && correctOti && decoderConfig.descs) {
+          for (const decoderSpecificInfo of decoderConfig.descs) {
+            // 0x05 is the DecSpecificInfoTag, its payload is the AudioSpecificConfig
+            if (decoderSpecificInfo.tag === 0x05 && decoderSpecificInfo.data) {
+              return decoderSpecificInfo.data;
             }
           }
         }
@@ -311,5 +320,7 @@ function getAudioCodecDescription(file: MP4File, trackId: number): Uint8Array {
     }
   }
 
-  throw new Error('Codec description not found');
+  throw new Error(
+    `Unsupported audio codec "${audioTrack.codec}" in MP4 file. Only AAC audio is supported.`
+  );
 }

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use smelter_render::InputId;
-use tracing::error;
+use tracing::{error, warn};
 use wasm_bindgen::prelude::*;
 
 use crate::wasm::{self, InputFrameKind};
@@ -56,12 +56,22 @@ impl TryFrom<InputFrameSet> for wasm::InputFrameSet {
         let frames =
             js_sys::Reflect::get(&value.obj, &"frames".into())?.dyn_into::<js_sys::Array>()?;
 
+        // Invalid frame is skipped, so a single broken input does not stop rendering of all
+        // outputs.
+        let frames = frames
+            .into_iter()
+            .filter_map(|frame| match wasm::InputFrame::try_from(frame) {
+                Ok(frame) => Some(frame),
+                Err(err) => {
+                    warn!(?err, "Invalid input frame, skipping.");
+                    None
+                }
+            })
+            .collect();
+
         Ok(Self {
-            pts: Duration::from_secs_f64(pts_ms / 1000.0),
-            frames: frames
-                .into_iter()
-                .map(wasm::InputFrame::try_from)
-                .collect::<Result<Vec<_>, JsValue>>()?,
+            pts: pts_from_ms(pts_ms)?,
+            frames,
         })
     }
 }
@@ -96,10 +106,16 @@ impl TryFrom<JsValue> for wasm::InputFrame {
 
         Ok(Self {
             id,
-            pts: Duration::from_secs_f64(pts_ms / 1000.0),
+            pts: pts_from_ms(pts_ms)?,
             frame,
         })
     }
+}
+
+/// `Duration::from_secs_f64` panics on negative, NaN or infinite values.
+fn pts_from_ms(pts_ms: f64) -> Result<Duration, JsValue> {
+    Duration::try_from_secs_f64(pts_ms / 1000.0)
+        .map_err(|err| JsValue::from_str(&format!("Invalid ptsMs value {pts_ms}: {err}")))
 }
 
 impl From<wasm::OutputFrameSet> for OutputFrameSet {
