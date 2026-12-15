@@ -6,6 +6,7 @@
 
 - Remove `preset` from `ffmpeg_h264` encoder options. Pass encoder specific options via `ffmpeg_options` instead, e.g. `"ffmpeg_options": { "preset": "ultrafast" }`.
 - Remove `send_eos_when` from output options.
+- Drop macOS Intel (x86_64) release binaries. Only Apple Silicon builds are published for macOS.
 
 ### ✨ New features
 

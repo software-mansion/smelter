@@ -202,13 +202,15 @@ async function pathExists(filePath: string): Promise<boolean> {
   }
 }
 
-function architecture(): 'linux_aarch64' | 'linux_x86_64' | 'darwin_x86_64' | 'darwin_aarch64' {
+function architecture(): 'linux_aarch64' | 'linux_x86_64' | 'darwin_aarch64' {
   if (process.arch === 'x64' && process.platform === 'linux') {
     return 'linux_x86_64';
   } else if (process.arch === 'arm64' && process.platform === 'linux') {
     return 'linux_aarch64';
   } else if (process.arch === 'x64' && process.platform === 'darwin') {
-    return 'darwin_x86_64';
+    throw new Error(
+      'Smelter binaries are not available for macOS x64 (Intel). On Apple Silicon, use an arm64 build of Node.js. On Intel, build Smelter from source and set the SMELTER_PATH environment variable.'
+    );
   } else if (process.arch === 'arm64' && process.platform === 'darwin') {
     return 'darwin_aarch64';
   } else {
