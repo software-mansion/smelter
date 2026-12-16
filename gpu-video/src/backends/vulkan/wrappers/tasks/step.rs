@@ -11,7 +11,7 @@ use crate::backends::vulkan::wrappers::{
 
 use super::{
     BufferRange, CommandBufferPool, ImageLayer, Input, Picture, Produced, QueryRef, Queue,
-    QueueBinding, Recorder, Resource, Role, SessionToken, StepId, Task, TaskError, TaskId,
+    QueueBinding, RecordedCommandBuffer, Recorder, Resource, Role, SessionToken, StepId, Task, TaskError, TaskId,
     Timeline, Use, ViewRef,
 };
 
@@ -42,7 +42,7 @@ pub(crate) struct Step {
     pub(super) queries: Option<DeclaredQuery>,
     pub(super) session: Option<DeclaredSession>,
     pub(super) after: Vec<StepId>,
-    pub(super) body: Option<vk::CommandBuffer>,
+    pub(super) body: Option<RecordedCommandBuffer>,
     pub(super) keep_alive: Vec<Box<dyn Any + Send>>,
     pub(super) on_abandon: Vec<Arc<AtomicBool>>,
     pub(super) submitted: bool,
