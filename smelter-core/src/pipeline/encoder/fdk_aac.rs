@@ -18,7 +18,7 @@ use super::{AudioEncoder, AudioEncoderConfig, MAX_PTS_DEVIATION};
 /// Implementation is based on the fdk-aac encoder documentation:
 /// https://github.com/mstorsjo/fdk-aac/blob/master/documentation/aacEncoder.pdf
 pub struct FdkAacEncoder {
-    encoder: *mut fdk::AACENCODER,
+    encoder: FdkHandle,
     input_buffer: Vec<i16>,
     output_buffer: Vec<u8>,
     sample_rate: u32,
@@ -43,8 +43,6 @@ impl AudioEncoder for FdkAacEncoder {
         options: Self::Options,
     ) -> Result<(Self, AudioEncoderConfig), EncoderInitError> {
         info!(?options, "Initializing FDK AAC encoder");
-        // Section 2.3 of the fdk-aac Encoder documentation - encoder initialization.
-        let mut encoder = ptr::null_mut();
         // For mono and stereo audio, those values are the same, but it's not the case for other channel modes.
         // Leaving as it is, to avoid potential issues when other channel options will be added.
         let (channels, channel_mode) = match options.channels {
@@ -54,22 +52,22 @@ impl AudioEncoder for FdkAacEncoder {
         let mut maybe_info = MaybeUninit::uninit();
         let info;
 
+        // Section 2.3 of the fdk-aac Encoder documentation - encoder initialization.
+        let encoder = FdkHandle::open(channels)?;
         unsafe {
-            check(fdk::aacEncOpen(&mut encoder as *mut _, 0, channels))?;
-
             check(fdk::aacEncoder_SetParam(
-                encoder,
+                encoder.0,
                 fdk::AACENC_PARAM_AACENC_AOT,
                 fdk::AUDIO_OBJECT_TYPE_AOT_AAC_LC as u32,
             ))?;
             // VBR mode 5 - highest quality variable bitrate
             check(fdk::aacEncoder_SetParam(
-                encoder,
+                encoder.0,
                 fdk::AACENC_PARAM_AACENC_BITRATEMODE,
                 5,
             ))?;
             check(fdk::aacEncoder_SetParam(
-                encoder,
+                encoder.0,
                 fdk::AACENC_PARAM_AACENC_SAMPLERATE,
                 options.sample_rate,
             ))?;
@@ -78,22 +76,22 @@ impl AudioEncoder for FdkAacEncoder {
                 AacBitstreamFormat::Adts => fdk::TRANSPORT_TYPE_TT_MP4_ADTS,
             };
             check(fdk::aacEncoder_SetParam(
-                encoder,
+                encoder.0,
                 fdk::AACENC_PARAM_AACENC_TRANSMUX,
                 transmux as u32,
             ))?;
             check(fdk::aacEncoder_SetParam(
-                encoder,
+                encoder.0,
                 fdk::AACENC_PARAM_AACENC_SBR_MODE,
                 0,
             ))?;
             check(fdk::aacEncoder_SetParam(
-                encoder,
+                encoder.0,
                 fdk::AACENC_PARAM_AACENC_CHANNELMODE,
                 channel_mode,
             ))?;
             check(fdk::aacEncoder_SetParam(
-                encoder,
+                encoder.0,
                 fdk::AACENC_PARAM_AACENC_AFTERBURNER,
                 1,
             ))?;
@@ -101,14 +99,14 @@ impl AudioEncoder for FdkAacEncoder {
             // Section 2.2.3 of the fdk-aac Encoder documentation:
             // "Call aacEncEncode() with NULL parameters to initialize encoder instance with present parameter set."
             check(fdk::aacEncEncode(
-                encoder,
+                encoder.0,
                 ptr::null(),
                 ptr::null(),
                 ptr::null(),
                 ptr::null_mut(),
             ))?;
 
-            check(fdk::aacEncInfo(encoder, maybe_info.as_mut_ptr()))?;
+            check(fdk::aacEncInfo(encoder.0, maybe_info.as_mut_ptr()))?;
             info = maybe_info.assume_init();
         }
 
@@ -234,7 +232,7 @@ impl FdkAacEncoder {
                 out_args = mem::zeroed();
 
                 check(fdk::aacEncEncode(
-                    self.encoder,
+                    self.encoder.0,
                     &in_desc,
                     &out_desc,
                     &in_args,
@@ -301,10 +299,21 @@ impl FdkAacEncoder {
     }
 }
 
-impl Drop for FdkAacEncoder {
+/// Owns the FDK encoder, so it's also closed when initialization fails.
+struct FdkHandle(*mut fdk::AACENCODER);
+
+impl FdkHandle {
+    fn open(max_channels: u32) -> Result<Self, EncoderInitError> {
+        let mut encoder = ptr::null_mut();
+        check(unsafe { fdk::aacEncOpen(&mut encoder, 0, max_channels) })?;
+        Ok(Self(encoder))
+    }
+}
+
+impl Drop for FdkHandle {
     fn drop(&mut self) {
         unsafe {
-            let result = fdk::aacEncClose(&mut self.encoder as *mut _);
+            let result = fdk::aacEncClose(&mut self.0);
             if result != fdk::AACENC_ERROR_AACENC_OK {
                 error!("aacEncClose failed with error: {:?}", result);
             }
