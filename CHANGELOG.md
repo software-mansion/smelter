@@ -2,6 +2,8 @@
 
 ## unreleased
 
+## [v0.7.0](https://github.com/software-mansion/smelter/releases/tag/v0.7.0)
+
 ### 💥 Breaking changes
 
 - Remove `preset` from `ffmpeg_h264` encoder options. Pass encoder specific options via `ffmpeg_options` instead, e.g. `"ffmpeg_options": { "preset": "ultrafast" }`.
@@ -10,7 +12,7 @@
 
 ### ✨ New features
 
-- Add MoQ client input and output (`moq_client`), with reconnect support. TLS verification can be disabled with `SMELTER_MOQ_DISABLE_TLS_VERIFICATION`.
+- Add MoQ client input and output (`moq_client`). The input has reconnect support. TLS verification can be disabled with `SMELTER_MOQ_DISABLE_TLS_VERIFICATION`.
 - Add `encoder_name` option to `ffmpeg_h264` encoder to select which FFmpeg encoder is used.
 - Add `ffmpeg_options` to HLS output.
 - Add `SMELTER_RENDER_MAX_LAYOUTS_COUNT` environment variable to configure the maximum number of layouts (default 100).
