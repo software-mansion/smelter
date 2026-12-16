@@ -138,20 +138,14 @@ impl AudioEncoder for FdkAacEncoder {
         trace!(?output_samples, "FDK AAC encoder received samples.");
         self.maybe_reset_on_discontinuity(output_samples.start_pts);
         self.enqueue_samples(output_samples);
-        self.call_fdk_encode(false).unwrap_or_else(|err| {
-            error!("Encoding error: {:?}", err);
-            vec![]
-        })
+        self.call_fdk_encode(false)
     }
 
     fn flush(&mut self) -> Vec<EncodedOutputChunk> {
         if self.first_input_pts.is_none() {
             return vec![];
         }
-        self.call_fdk_encode(true).unwrap_or_else(|err| {
-            error!("Encoding error: {:?}", err);
-            vec![]
-        })
+        self.call_fdk_encode(true)
     }
 
     fn set_packet_loss(&mut self, _packet_loss: i32) {}
@@ -175,10 +169,34 @@ impl FdkAacEncoder {
         self.first_input_pts = Some(first_input_pts + diff_pts);
     }
 
-    fn call_fdk_encode(
-        &mut self,
-        flush: bool,
-    ) -> Result<Vec<EncodedOutputChunk>, EncoderInitError> {
+    /// Drops all buffered samples. Pts tracking starts again from the next batch.
+    fn reset_after_error(&mut self) {
+        self.input_buffer.clear();
+        self.first_input_pts = None;
+        self.encoded_samples = 0;
+        self.received_samples = 0;
+
+        // After an encode error FDK already has `INIT_ALL` scheduled, but its input buffer might
+        // still be full. Setting `INIT_ALL` again would be ignored, because FDK skips values equal
+        // to the current one, so the buffer needs to be reset first.
+        for flags in [
+            fdk::AACENC_CTRLFLAGS_AACENC_RESET_INBUFFER,
+            fdk::AACENC_CTRLFLAGS_AACENC_INIT_ALL,
+        ] {
+            let result = unsafe {
+                fdk::aacEncoder_SetParam(
+                    self.encoder.0,
+                    fdk::AACENC_PARAM_AACENC_CONTROL_STATE,
+                    flags,
+                )
+            };
+            if result != fdk::AACENC_ERROR_AACENC_OK {
+                error!("Failed to reset FDK AAC encoder: {result}");
+            }
+        }
+    }
+
+    fn call_fdk_encode(&mut self, flush: bool) -> Vec<EncodedOutputChunk> {
         let mut output = vec![];
 
         loop {
@@ -227,23 +245,20 @@ impl FdkAacEncoder {
                 bufElSizes: &mut out_buf_el_size as *mut _,
             };
 
-            let mut out_args;
-            let res = unsafe {
-                out_args = mem::zeroed();
-
-                check(fdk::aacEncEncode(
-                    self.encoder.0,
-                    &in_desc,
-                    &out_desc,
-                    &in_args,
-                    &mut out_args,
-                ))
+            let mut out_args: fdk::AACENC_OutArgs = unsafe { mem::zeroed() };
+            let result = unsafe {
+                fdk::aacEncEncode(self.encoder.0, &in_desc, &out_desc, &in_args, &mut out_args)
             };
 
-            // Breaking here no matter what error was return seems wrong,
-            // but calling convention in documentation specifies that it should be done this way.
-            if res.is_err() {
-                break;
+            match result {
+                fdk::AACENC_ERROR_AACENC_OK => {}
+                // Returned when flushing is finished.
+                fdk::AACENC_ERROR_AACENC_ENCODE_EOF => break,
+                err => {
+                    error!("FDK AAC encoding error: {err}");
+                    self.reset_after_error();
+                    break;
+                }
             }
 
             self.input_buffer.drain(..(out_args.numInSamples as usize));
@@ -270,7 +285,7 @@ impl FdkAacEncoder {
                 break;
             }
         }
-        Ok(output)
+        output
     }
 
     fn enqueue_samples(&mut self, samples: OutputAudioSamples) {
