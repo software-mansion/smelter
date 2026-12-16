@@ -311,8 +311,11 @@ struct FdkHandle(*mut fdk::AACENCODER);
 
 impl FdkHandle {
     fn open(max_channels: u32) -> Result<Self, EncoderInitError> {
+        // Only the AAC module, it's enough for AAC-LC. Opening all modules (0) adds 448 samples of
+        // latency.
+        let modules = 0x01;
         let mut encoder = ptr::null_mut();
-        check(unsafe { fdk::aacEncOpen(&mut encoder, 0, max_channels) })?;
+        check(unsafe { fdk::aacEncOpen(&mut encoder, modules, max_channels) })?;
         Ok(Self(encoder))
     }
 }
