@@ -284,25 +284,22 @@ impl FdkAacEncoder {
     }
 
     fn enqueue_samples(&mut self, samples: OutputAudioSamples) {
+        fn to_i16(sample: f64) -> i16 {
+            (sample.clamp(-1.0, 1.0) * i16::MAX as f64).round() as i16
+        }
+
         if self.first_input_pts.is_none() {
             self.first_input_pts = Some(samples.start_pts);
         };
         self.received_samples += samples.samples.len() as u64;
 
         match samples.samples {
-            AudioSamples::Mono(mono_samples) => {
-                self.input_buffer.extend(
-                    mono_samples
-                        .iter()
-                        .map(|val| (val.clamp(-1.0, 1.0) * i16::MAX as f64) as i16),
-                );
+            AudioSamples::Mono(samples) => {
+                self.input_buffer.extend(samples.into_iter().map(to_i16));
             }
-            AudioSamples::Stereo(stereo_samples) => {
-                for (l, r) in stereo_samples {
-                    self.input_buffer
-                        .push((l.clamp(-1.0, 1.0) * i16::MAX as f64) as i16);
-                    self.input_buffer
-                        .push((r.clamp(-1.0, 1.0) * i16::MAX as f64) as i16);
+            AudioSamples::Stereo(samples) => {
+                for (l, r) in samples {
+                    self.input_buffer.extend([to_i16(l), to_i16(r)]);
                 }
             }
         }
