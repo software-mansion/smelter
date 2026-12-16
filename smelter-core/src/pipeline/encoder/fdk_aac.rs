@@ -25,8 +25,7 @@ pub struct FdkAacEncoder {
     samples_per_frame: u32,
     codec_delay: Duration,
 
-    /// This logic relies on input samples being continuous between gaps from dropped batches.
-    /// `maybe_reset_on_discontinuity` recovers from those gaps.
+    /// Pts of the first batch + total length of gaps in the input.
     first_input_pts: Option<Timestamp>,
     encoded_samples: u64,
     /// Samples (per channel) received since `first_input_pts`.
@@ -139,7 +138,7 @@ impl AudioEncoder for FdkAacEncoder {
 
     fn encode(&mut self, output_samples: OutputAudioSamples) -> Vec<EncodedOutputChunk> {
         trace!(?output_samples, "FDK AAC encoder received samples.");
-        self.maybe_reset_on_discontinuity(output_samples.start_pts);
+        self.maybe_resync_on_discontinuity(output_samples.start_pts);
         self.enqueue_samples(output_samples);
         self.call_fdk_encode(false)
     }
@@ -155,8 +154,9 @@ impl AudioEncoder for FdkAacEncoder {
 }
 
 impl FdkAacEncoder {
-    // Batches are dropped when the output is not consuming them.
-    fn maybe_reset_on_discontinuity(&mut self, start_pts: Timestamp) {
+    /// Shifts pts if there is a gap in the input (batches are dropped when output is too slow).
+    /// Samples still buffered inside FDK are shifted too.
+    fn maybe_resync_on_discontinuity(&mut self, start_pts: Timestamp) {
         let Some(first_input_pts) = self.first_input_pts else {
             return;
         };
@@ -168,20 +168,18 @@ impl FdkAacEncoder {
         }
         warn!(?diff_pts, "Discontinuity in FDK AAC encoder input.");
 
-        // Samples still buffered inside FDK are shifted too, new samples get the correct pts.
         self.first_input_pts = Some(first_input_pts + diff_pts);
     }
 
-    /// Drops all buffered samples. Pts tracking starts again from the next batch.
+    /// Drops all buffered samples and starts over from the next batch.
     fn reset_after_error(&mut self) {
         self.input_buffer.clear();
         self.first_input_pts = None;
         self.encoded_samples = 0;
         self.received_samples = 0;
 
-        // After an encode error FDK already has `INIT_ALL` scheduled, but its input buffer might
-        // still be full. Setting `INIT_ALL` again would be ignored, because FDK skips values equal
-        // to the current one, so the buffer needs to be reset first.
+        // FDK re-initializes itself after an encode error (`INIT_ALL`), but doesn't empty its input
+        // buffer. `RESET_INBUFFER` empties it, but overrides `INIT_ALL`, so it has to be set again.
         for flags in [
             fdk::AACENC_CTRLFLAGS_AACENC_RESET_INBUFFER,
             fdk::AACENC_CTRLFLAGS_AACENC_INIT_ALL,
