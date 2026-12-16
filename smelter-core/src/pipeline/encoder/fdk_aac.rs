@@ -214,14 +214,8 @@ impl FdkAacEncoder {
                 numAncBytes: 0,
             };
 
-            // FDK docs 2.5 states that "the input buffer should be handled as a modulo buffer". I couldn't find what "modulo buffer" means.
-            // Code examples in docs use static array and move samples after each `encode` call (it's not a circular buffer).
-            // Circular/ring buffer (sth like VecDeque) can't be used, since it doesn't guarantee contiguous memory layout.
-            // So, Vec is used here instead. This approach does additional heap allocation after every `fdk::aacEncEncode` call (on drain),
-            // but is safer / more readable (no buffer overflows etc.).
-            //
-            // Calling `drain` on the input buffer will reallocate it, so the buffer descriptions are created right before calling `aacEncEncode`.
-            // It's unsafe to use pointers obtained by calling `as_ptr()` and `as_ptr_mut()` after moving / reallocating the buffer.
+            // FDK might not consume the entire buffer. `drain` below moves the remaining samples to
+            // the front, so descriptors need to be created for every call.
             let mut in_buf = self.input_buffer.as_ptr();
             let mut in_buf_ident: c_int = fdk::AACENC_BufferIdentifier_IN_AUDIO_DATA as c_int;
             let mut in_buf_size: c_int = (self.input_buffer.len() * mem::size_of::<i16>()) as c_int;
