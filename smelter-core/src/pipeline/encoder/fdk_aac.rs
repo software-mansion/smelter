@@ -124,10 +124,13 @@ impl AudioEncoder for FdkAacEncoder {
                 samples_per_frame: info.frameLength,
             },
             AudioEncoderConfig {
-                // FDK leaves `confSize == 0` in ADTS mode: the decoder config is
-                // carried inline in each frame, so there's no out-of-band ASC.
-                extradata: (info.confSize > 0)
-                    .then(|| Bytes::copy_from_slice(&info.confBuf[0..(info.confSize as usize)])),
+                extradata: match options.bitstream_format {
+                    AacBitstreamFormat::Raw => Some(Bytes::copy_from_slice(
+                        &info.confBuf[..info.confSize as usize],
+                    )),
+                    // FDK returns the ASC here too, but ADTS frames already carry their config.
+                    AacBitstreamFormat::Adts => None,
+                },
                 initial_padding: Some(codec_delay),
                 samples_per_frame: info.frameLength,
             },
