@@ -38,6 +38,7 @@ pub fn benchmark_pipeline_options(
         stale_frame_timeout: Duration::from_millis(500),
         rendering_mode,
         max_layouts_count: DEFAULT_MAX_LAYOUTS_COUNT,
+        render_timeout: None,
         whip_whep_server: PipelineWhipWhepServerOptions::Disable,
         webrtc_stun_servers: Vec::new().into(),
         webrtc_udp_port_strategy: None,

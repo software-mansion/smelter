@@ -185,6 +185,7 @@ pub fn pipeline_options_from_config(
 
         rendering_mode: opt.rendering_mode,
         max_layouts_count: opt.render_max_layouts_count,
+        render_timeout: opt.render_timeout,
 
         chromium_context: chromium_context.clone(),
         wgpu_options: PipelineWgpuOptions::Options {

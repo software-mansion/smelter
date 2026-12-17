@@ -41,6 +41,7 @@ mod webrtc;
 mod input;
 mod instance;
 mod output;
+mod render_watchdog;
 
 pub(crate) mod utils;
 
@@ -67,6 +68,9 @@ pub struct PipelineOptions {
 
     pub rendering_mode: RenderingMode,
     pub max_layouts_count: usize,
+    /// Abort the process if rendering a single set of frames takes longer than this. It is the
+    /// only way to recover when the GPU driver hangs. `None` disables the check.
+    pub render_timeout: Option<Duration>,
     pub wgpu_options: PipelineWgpuOptions,
 
     /// required for web rendering support

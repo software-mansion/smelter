@@ -34,6 +34,7 @@ pub struct Config {
 
     pub rendering_mode: RenderingMode,
     pub render_max_layouts_count: usize,
+    pub render_timeout: Option<Duration>,
     pub wgpu_force_gpu: bool,
     pub wgpu_required_features: WgpuFeatures,
     pub gpu_device_id: Option<u32>,
@@ -381,6 +382,21 @@ fn try_read_config() -> Result<Config, String> {
         Err(_) => DEFAULT_MAX_LAYOUTS_COUNT,
     };
 
+    const DEFAULT_RENDER_TIMEOUT: Duration = Duration::from_secs(10);
+    let render_timeout = match env::var("SMELTER_RENDER_TIMEOUT_MS") {
+        Ok(timeout_ms) => match timeout_ms.parse::<u64>() {
+            Ok(0) => None,
+            Ok(timeout_ms) => Some(Duration::from_millis(timeout_ms)),
+            Err(err) => {
+                println!(
+                    "CONFIG ERROR: SMELTER_RENDER_TIMEOUT_MS has to be a valid number: {err}. Falling back to default value {DEFAULT_RENDER_TIMEOUT:?}."
+                );
+                Some(DEFAULT_RENDER_TIMEOUT)
+            }
+        },
+        Err(_) => Some(DEFAULT_RENDER_TIMEOUT),
+    };
+
     let config = Config {
         instance_id,
         api_port,
@@ -418,6 +434,7 @@ fn try_read_config() -> Result<Config, String> {
         moq_disable_tls_verification,
         rendering_mode,
         render_max_layouts_count,
+        render_timeout,
     };
     Ok(config)
 }

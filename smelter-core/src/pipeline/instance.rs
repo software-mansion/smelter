@@ -2,6 +2,7 @@ use std::{
     collections::HashMap,
     env,
     path::Path,
+    process,
     sync::{Arc, Mutex, Weak},
     thread,
     time::Duration,
@@ -34,6 +35,7 @@ use crate::{
             OutputSendPolicy, OutputState, PipelineOutputs, new_external_output,
             register_pipeline_output,
         },
+        render_watchdog::RenderWatchdog,
         rtmp::spawn_rtmp_server,
         webrtc::{
             UdpMuxHandle, WebrtcSettingEngineCtx, WhipWhepPipelineState, WhipWhepServer,
@@ -58,6 +60,7 @@ pub struct Pipeline {
     pub(super) ctx: Arc<PipelineCtx>,
     pub(super) audio_mixer: AudioMixer,
     pub(super) is_started: bool,
+    render_timeout: Option<Duration>,
 
     #[allow(dead_code)]
     // triggers cleanup on drop
@@ -372,7 +375,10 @@ impl Pipeline {
         };
 
         let weak_pipeline = Arc::downgrade(pipeline);
-        thread::spawn(move || run_renderer_thread(weak_pipeline, video_receiver, send_policy));
+        let render_timeout = guard.render_timeout;
+        thread::spawn(move || {
+            run_renderer_thread(weak_pipeline, video_receiver, send_policy, render_timeout)
+        });
 
         let weak_pipeline = Arc::downgrade(pipeline);
         thread::spawn(move || run_audio_mixer_thread(weak_pipeline, audio_receiver, send_policy));
@@ -432,6 +438,7 @@ fn run_renderer_thread(
     pipeline: Weak<Mutex<Pipeline>>,
     frames_receiver: Receiver<QueueVideoOutput>,
     send_policy: OutputSendPolicy,
+    render_timeout: Option<Duration>,
 ) {
     let renderer = match pipeline.upgrade() {
         Some(pipeline) => pipeline.lock().unwrap().renderer.clone(),
@@ -441,8 +448,23 @@ fn run_renderer_thread(
         }
     };
 
+    let watchdog = render_timeout.map(|timeout| {
+        RenderWatchdog::spawn(timeout, move || {
+            error!(
+                ?timeout,
+                "Rendering is stuck, GPU is probably not responding. Aborting the process."
+            );
+            // Regular exit runs the GPU driver cleanup, which can hang too.
+            process::abort()
+        })
+    });
+
     let _span = span!(Level::INFO, "Renderer").entered();
     for input_frames in frames_receiver.iter() {
+        // Includes waiting for the pipeline lock, it might be held by a thread that is stuck on
+        // the GPU. Does not include sending frames, outputs are allowed to block.
+        let watchdog_guard = watchdog.as_ref().map(RenderWatchdog::watch);
+
         let Some(pipeline) = pipeline.upgrade() else {
             break;
         };
@@ -461,6 +483,7 @@ fn run_renderer_thread(
                 continue;
             }
         };
+        drop(watchdog_guard);
 
         for (output_id, frame) in output_frames.frames {
             let Some(sender) = senders.get(&output_id) else {
@@ -622,6 +645,7 @@ fn create_pipeline(opts: PipelineOptions) -> Result<Pipeline, InitPipelineError>
         stats_monitor,
         audio_mixer: AudioMixer::new(opts.mixing_sample_rate),
         is_started: false,
+        render_timeout: opts.render_timeout,
         ctx,
         whip_whep_handle,
         rtmp_server,
