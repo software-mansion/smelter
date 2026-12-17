@@ -1,24 +1,118 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, MutexGuard},
+};
 
 use ash::vk;
 
-use crate::backends::vulkan::wrappers::Device;
+use crate::backends::vulkan::wrappers::{Buffer, Device, Image, tasks::DeclaredResource};
 
 use super::{
     Access, AccessRecord, HostReadDecl, Step, SubresourceKey, SubresourceState, Task, TaskError,
     Timeline,
 };
 
-pub(super) struct Snapshot {
-    pub(super) states: HashMap<SubresourceKey, SubresourceState>,
+pub(super) struct TaskResources {
+    images: Vec<Arc<Image>>,
+    buffers: Vec<Arc<Buffer>>,
+}
+
+impl TaskResources {
+    pub(super) fn collect(task: &Task) -> Self {
+        let mut images = Vec::new();
+        let mut buffers = Vec::new();
+        for step in task.steps.iter() {
+            for access in step.accesses.iter() {
+                match &access.resource {
+                    DeclaredResource::Image { range, .. } => images.push(range.image.clone()),
+                    DeclaredResource::Buffer(buffer_range) => {
+                        buffers.push(buffer_range.buffer.clone())
+                    }
+                    DeclaredResource::Query { .. } => {}
+                }
+            }
+            for picture in step.binds.iter() {
+                images.push(picture.layer.image.clone());
+            }
+        }
+
+        images.sort_by_key(|img| img.image);
+        images.dedup_by_key(|img| img.image);
+        buffers.sort_by_key(|buf| buf.buffer);
+        buffers.dedup_by_key(|buf| buf.buffer);
+
+        Self { images, buffers }
+    }
+
+    pub(super) fn lock(&self) -> LockedStates<'_> {
+        let images = self
+            .images
+            .iter()
+            .map(|img| (img.image, img.state().lock()))
+            .collect();
+        let buffers = self
+            .buffers
+            .iter()
+            .map(|buf| (buf.buffer, buf.state().lock()))
+            .collect();
+
+        LockedStates { images, buffers }
+    }
+}
+
+pub(super) struct LockedStates<'a> {
+    images: HashMap<vk::Image, MutexGuard<'a, Box<[SubresourceState]>>>,
+    buffers: HashMap<vk::Buffer, MutexGuard<'a, Box<[SubresourceState]>>>,
+}
+
+impl LockedStates<'_> {
+    pub(super) fn state(&self, key: SubresourceKey) -> Option<&SubresourceState> {
+        match key {
+            SubresourceKey::ImageLayer { image, layer } => {
+                self.images.get(&image)?.get(layer as usize)
+            }
+            SubresourceKey::Buffer(buffer) => self.buffers.get(&buffer)?.first(),
+            SubresourceKey::Query { .. } => None,
+        }
+    }
+
+    pub(super) fn state_mut(&mut self, key: SubresourceKey) -> Option<&mut SubresourceState> {
+        match key {
+            SubresourceKey::ImageLayer { image, layer } => {
+                self.images.get_mut(&image)?.get_mut(layer as usize)
+            }
+            SubresourceKey::Buffer(buffer) => self.buffers.get_mut(&buffer)?.first_mut(),
+            SubresourceKey::Query { .. } => None,
+        }
+    }
+}
+
+struct Snapshot {
+    states: HashMap<SubresourceKey, SubresourceState>,
 }
 
 impl Snapshot {
-    pub(super) fn capture(task: &Task) -> Self {
-        todo!()
+    fn capture(task: &Task, locked: &LockedStates<'_>) -> Self {
+        let mut states = HashMap::new();
+        for step in task.steps.iter() {
+            for access in step.accesses.iter() {
+                let Some(key) = access.resource.key() else {
+                    continue;
+                };
+                if states.contains_key(&key) {
+                    continue;
+                }
+                let Some(state) = locked.state(key) else {
+                    continue;
+                };
+                states.insert(key, state.clone());
+            }
+        }
+
+        Self { states }
     }
 
-    pub(super) fn apply_commit(&mut self, step: &Step, value: u64) {
+    fn apply_commit(&mut self, step: &Step, value: u64) {
         todo!()
     }
 }
@@ -30,7 +124,8 @@ pub(super) struct DerivedStep {
     pub(super) waits: Vec<(Arc<Timeline>, u64)>,
 }
 
-pub(super) fn dry_run(task: &Task) -> Result<(), TaskError> {
+pub(super) fn dry_run(task: &Task, locked: &LockedStates<'_>) -> Result<(), TaskError> {
+    let snapshot = Snapshot::capture(task, locked);
     todo!()
 }
 
@@ -50,7 +145,11 @@ fn check_host_reads(task: &Task) -> Result<(), TaskError> {
     todo!()
 }
 
-pub(super) fn derive_step(step: &Step, host_reads: &[HostReadDecl]) -> DerivedStep {
+pub(super) fn derive_step(
+    step: &Step,
+    host_reads: &[HostReadDecl],
+    locked: &LockedStates<'_>,
+) -> DerivedStep {
     todo!()
 }
 
@@ -102,6 +201,6 @@ pub(super) fn submit_step(
     todo!()
 }
 
-pub(super) fn commit(step: &Step, value: u64) {
+pub(super) fn commit(step: &Step, value: u64, locked: &mut LockedStates<'_>) {
     todo!()
 }

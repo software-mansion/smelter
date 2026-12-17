@@ -87,7 +87,7 @@ pub(crate) enum DeclaredResource {
 }
 
 impl DeclaredResource {
-    fn key(&self) -> Option<SubresourceKey> {
+    pub(crate) fn key(&self) -> Option<SubresourceKey> {
         match self {
             DeclaredResource::Image { range, .. } => Some(range.subresource_key()),
             DeclaredResource::Buffer(buffer_range) => Some(buffer_range.subresource_key()),
