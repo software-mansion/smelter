@@ -244,7 +244,7 @@ impl WakerSemaphore {
         // Depending on which thread signals first, this could result in
         // the semaphore being signaled in the wrong order (i.e. signaled with `2` and then `1`)
         let mut wait_for = self.wait_for.lock().unwrap();
-        self.semaphore.signal(*wait_for)?;
+        self.semaphore.signal(wait_for.0)?;
         *wait_for = SemaphoreWaitValue(wait_for.0 + 1);
         Ok(())
     }
