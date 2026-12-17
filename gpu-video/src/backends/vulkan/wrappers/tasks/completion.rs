@@ -4,7 +4,7 @@ use ash::vk;
 
 use crate::backends::vulkan::wrappers::ResultQueryData;
 
-use super::{BufferRange, CommandBufferPool, HostRead, QueryRef, TaskError, TaskId, Timeline};
+use super::{BufferRange, HostRead, QueryRef, RecordedCommandBuffer, TaskError, TaskId, Timeline};
 
 #[cfg(feature = "wgpu")]
 use crate::backends::vulkan::wrappers::Image;
@@ -36,10 +36,9 @@ impl Completion {
 
 pub(crate) struct TaskResults {
     pub(super) task: TaskId,
-    pub(super) command_buffers: Vec<(Arc<CommandBufferPool>, vk::CommandBuffer)>,
-    pub(super) timelines: Vec<Arc<Timeline>>,
-    pub(super) declared: Vec<Box<dyn Any + Send + Sync>>,
+    pub(super) command_buffers: Vec<RecordedCommandBuffer>,
     pub(super) keep_alive: Vec<Box<dyn Any + Send>>,
+    pub(super) timelines: Vec<Arc<Timeline>>,
 }
 
 impl TaskResults {
@@ -71,12 +70,6 @@ impl TaskResults {
     }
 
     fn check_declared(&self, task: TaskId) -> Result<(), TaskError> {
-        todo!()
-    }
-}
-
-impl Drop for TaskResults {
-    fn drop(&mut self) {
         todo!()
     }
 }
