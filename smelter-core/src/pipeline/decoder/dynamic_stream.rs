@@ -151,8 +151,13 @@ where
                 if let EncodedInputEvent::Chunk(chunk) = &event {
                     self.ensure_decoder(chunk.kind);
                 }
-                let decoder = self.decoder.as_mut()?;
-                Some(decoder.decode(event))
+                match (&mut self.decoder, event) {
+                    (Some(decoder), event) => Some(decoder.decode(event)),
+                    // Decoder creation failed and is not retried, so end the stream.
+                    (None, EncodedInputEvent::Chunk(_)) => None,
+                    // Codec is not known until the first chunk, e.g. data was lost before it.
+                    (None, _) => Some(vec![]),
+                }
             }
             Some(PipelineEvent::EOS) | None => {
                 let frames = self

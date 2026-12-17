@@ -2,6 +2,10 @@
 
 ## unreleased
 
+### 🐛 Bug fixes
+
+- Fix WHIP/WHEP input video ending permanently when packets are lost before the first frame is received.
+
 ## [v0.7.0](https://github.com/software-mansion/smelter/releases/tag/v0.7.0)
 
 ### 💥 Breaking changes
