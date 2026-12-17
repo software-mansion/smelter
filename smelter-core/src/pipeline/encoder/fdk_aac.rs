@@ -25,11 +25,13 @@ pub struct FdkAacEncoder {
     samples_per_frame: u32,
     codec_delay: Duration,
 
-    /// Pts of the first batch + total length of gaps in the input.
-    first_input_pts: Option<Timestamp>,
-    encoded_samples: u64,
-    /// Samples (per channel) received since `first_input_pts`.
-    received_samples: u64,
+    /// Pts of the first batch since the last gap in the input.
+    segment_start_pts: Option<Timestamp>,
+    /// Samples (per channel) received since `segment_start_pts`.
+    received_samples: i64,
+    /// Samples (per channel) encoded since `segment_start_pts`. Can be negative after a gap,
+    /// because FDK still buffers samples from before it.
+    encoded_samples: i64,
 }
 
 impl AudioEncoder for FdkAacEncoder {
@@ -117,9 +119,9 @@ impl AudioEncoder for FdkAacEncoder {
                 output_buffer: vec![0; info.maxOutBufBytes as usize],
                 sample_rate: options.sample_rate,
                 codec_delay,
-                first_input_pts: None,
-                encoded_samples: 0,
+                segment_start_pts: None,
                 received_samples: 0,
+                encoded_samples: 0,
                 samples_per_frame: info.frameLength,
             },
             AudioEncoderConfig {
@@ -144,7 +146,7 @@ impl AudioEncoder for FdkAacEncoder {
     }
 
     fn flush(&mut self) -> Vec<EncodedOutputChunk> {
-        if self.first_input_pts.is_none() {
+        if self.segment_start_pts.is_none() {
             return vec![];
         }
         self.call_fdk_encode(true)
@@ -157,26 +159,31 @@ impl FdkAacEncoder {
     /// Shifts pts if there is a gap in the input (batches are dropped when output is too slow).
     /// Samples still buffered inside FDK are shifted too.
     fn maybe_resync_on_discontinuity(&mut self, start_pts: Timestamp) {
-        let Some(first_input_pts) = self.first_input_pts else {
+        let Some(segment_start_pts) = self.segment_start_pts else {
             return;
         };
-        let expected_pts = first_input_pts
-            + Duration::from_secs_f64(self.received_samples as f64 / self.sample_rate as f64);
+        let expected_pts = segment_start_pts + self.samples_to_pts(self.received_samples);
         let diff_pts = start_pts - expected_pts;
         if diff_pts.abs_duration() <= MAX_PTS_DEVIATION {
             return;
         }
         warn!(?diff_pts, "Discontinuity in FDK AAC encoder input.");
 
-        self.first_input_pts = Some(first_input_pts + diff_pts);
+        self.segment_start_pts = Some(start_pts);
+        self.encoded_samples -= self.received_samples;
+        self.received_samples = 0;
+    }
+
+    fn samples_to_pts(&self, samples: i64) -> Timestamp {
+        Timestamp::from_secs_f64(samples as f64 / self.sample_rate as f64)
     }
 
     /// Drops all buffered samples and starts over from the next batch.
     fn reset_after_error(&mut self) {
         self.input_buffer.clear();
-        self.first_input_pts = None;
-        self.encoded_samples = 0;
+        self.segment_start_pts = None;
         self.received_samples = 0;
+        self.encoded_samples = 0;
 
         // FDK re-initializes itself after an encode error (`INIT_ALL`), but doesn't empty its input
         // buffer. `RESET_INBUFFER` empties it, but overrides `INIT_ALL`, so it has to be set again.
@@ -260,12 +267,9 @@ impl FdkAacEncoder {
 
             if out_args.numOutBytes > 0 {
                 // assume that encoder is always producing batches representing full frame
-                let frame_start = self.encoded_samples;
-                self.encoded_samples += self.samples_per_frame as u64;
-
-                let first_pts = self.first_input_pts.unwrap_or_default();
-                let offset = Duration::from_secs_f64(frame_start as f64 / self.sample_rate as f64);
-                let pts = first_pts + offset - self.codec_delay;
+                let start_pts = self.segment_start_pts.unwrap_or_default();
+                let pts = start_pts + self.samples_to_pts(self.encoded_samples) - self.codec_delay;
+                self.encoded_samples += self.samples_per_frame as i64;
 
                 output.push(EncodedOutputChunk {
                     data: Bytes::copy_from_slice(
@@ -288,10 +292,8 @@ impl FdkAacEncoder {
             (sample.clamp(-1.0, 1.0) * i16::MAX as f64).round() as i16
         }
 
-        if self.first_input_pts.is_none() {
-            self.first_input_pts = Some(samples.start_pts);
-        };
-        self.received_samples += samples.samples.len() as u64;
+        self.segment_start_pts.get_or_insert(samples.start_pts);
+        self.received_samples += samples.samples.len() as i64;
 
         match samples.samples {
             AudioSamples::Mono(samples) => {
