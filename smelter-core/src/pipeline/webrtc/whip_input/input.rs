@@ -35,6 +35,21 @@ use crate::prelude::*;
 ///   - Jitter buffer: `RtpJitterBufferMode::RealTime` produces timestamps already in the correct
 ///     time frame
 ///
+/// ## Disconnect
+///
+/// - DELETE request ends the session immediately.
+/// - If the client disappears without it, the connection state changes to `Disconnected` after
+///   about 5s (it can still recover) and to `Failed` after about 30s. `Failed` ends the session.
+/// - Ending the session closes the peer connection, which ends the tracks and produces EOS.
+/// - A `required` input blocks the queue until the session ends.
+///
+/// ## Reconnect
+///
+/// - New client is rejected if the current session is in the `Connected` state, otherwise it
+///   replaces the session.
+/// - New session aborts the previous track group. If old tracks did not finish yet, their
+///   remaining frames and EOS event are lost.
+///
 /// ### Unsupported scenarios
 /// - If ahead of time processing is enabled, initial registration will happen on pts already
 ///   processed by the queue, but queue will wait and eventually stream will show up, with

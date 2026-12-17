@@ -2,6 +2,11 @@
 
 ## unreleased
 
+### 🐛 Bug fixes
+
+- Fix WHIP and WHEP inputs never ending when the peer disappears without closing the session. Inputs now send EOS after the connection fails (about 30 seconds).
+- Fix WHIP input requests hanging after multiple reconnects before queue start or while the input is paused.
+
 ## [v0.7.0](https://github.com/software-mansion/smelter/releases/tag/v0.7.0)
 
 ### 💥 Breaking changes

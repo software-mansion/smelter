@@ -11,9 +11,9 @@ use crate::{
 };
 
 use super::harness::{
-    AudioBatch, BATCH_DURATION, INPUT_BATCH_DURATION, InputFrame, InputSamples, OFFSET, TestInput,
-    TestQueue, TestQueueOptions, VideoBatch, assert_audio_batch_eq, assert_empty_audio_batch,
-    assert_empty_video_batch, assert_video_batch_eq, frames, ms, samples,
+    AudioBatch, BATCH_DURATION, INPUT_BATCH_DURATION, InputFrame, InputSamples, OFFSET, OFFSET_PTS,
+    TestInput, TestQueue, TestQueueOptions, VideoBatch, assert_audio_batch_eq,
+    assert_empty_audio_batch, assert_empty_video_batch, assert_video_batch_eq, frames, ms, samples,
 };
 
 fn frame(id: u32, pts: Timestamp) -> InputFrame {
@@ -280,4 +280,66 @@ fn add_track_after_input_removed_fails() {
 
     assert!(track_group.add_video_track().is_err());
     assert!(track_group.add_audio_track().is_err());
+}
+
+/// Queue more groups than can be pending at once, none of their tracks delivers EOS. Without the
+/// abort this blocks forever.
+fn replace_track_group_repeatedly(input: &mut TestInput, offset: QueueTrackGroupOffset) {
+    for _ in 0..10 {
+        input.new_independent_track_group(offset.clone());
+        input.add_video_track().unwrap();
+        input.queue_input.abort_old_track_group();
+    }
+}
+
+#[test]
+fn replacing_groups_before_start_does_not_block() {
+    let offset = QueueTrackGroupOffset::FromStart(Duration::from_millis(20));
+    let (mut queue, mut input) = create_queue_with_input(offset.clone());
+    // abort switches to the oldest pending group, so wait until the initial one is not pending
+    sleep(Duration::from_millis(10));
+
+    replace_track_group_repeatedly(&mut input, offset);
+    input.send_frame(ms(0));
+    input.send_frame(ms(20));
+    input.end_video();
+
+    sleep(OFFSET);
+    queue.start();
+    sleep(Duration::from_millis(70));
+
+    assert_empty_video_batch(&queue.next_video_batch().unwrap(), ms(0), true);
+    assert_video_batch_eq(
+        &queue.next_video_batch().unwrap(),
+        &batch(ms(20), frame(0, ms(20))),
+    );
+    assert_video_batch_eq(
+        &queue.next_video_batch().unwrap(),
+        &batch(ms(40), frame_eos(1, ms(40))),
+    );
+}
+
+#[test]
+fn replacing_groups_while_paused_does_not_block() {
+    let offset = QueueTrackGroupOffset::Pts(OFFSET_PTS);
+    let (mut queue, mut input) = create_queue_with_input(offset.clone());
+    sleep(OFFSET);
+    queue.start();
+
+    input.queue_input.pause();
+    replace_track_group_repeatedly(&mut input, offset);
+    input.queue_input.resume();
+
+    input.send_frame(ms(100));
+    input.send_frame(ms(140));
+    input.end_video();
+    sleep(Duration::from_millis(300));
+
+    // PTS are shifted by the pause duration, so compare only the order of frames
+    let mut received: Vec<(u32, bool)> = std::iter::from_fn(|| queue.next_video_batch())
+        .filter_map(|mut batch| batch.frames.remove(&input.input_id))
+        .filter_map(|frame| Some((frame.frame?.0, frame.is_eos)))
+        .collect();
+    received.dedup();
+    assert_eq!(received, vec![(0, false), (1, true)]);
 }

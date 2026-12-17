@@ -15,7 +15,10 @@ use webrtc::{
         ice_server::RTCIceServer,
     },
     interceptor::registry::Registry,
-    peer_connection::{RTCPeerConnection, configuration::RTCConfiguration},
+    peer_connection::{
+        RTCPeerConnection, configuration::RTCConfiguration,
+        peer_connection_state::RTCPeerConnectionState,
+    },
     rtp_transceiver::{
         RTCRtpTransceiver, RTCRtpTransceiverInit,
         rtp_codec::{RTCRtpCodecParameters, RTPCodecType},
@@ -98,6 +101,20 @@ impl RecvonlyPeerConnection {
             pc: peer_connection,
             tokio_rt: ctx.tokio_rt.clone(),
         })))
+    }
+
+    /// `f` must not own a `RecvonlyPeerConnection`, the reference cycle would keep the connection
+    /// open. It also can't wait for `close()`, which calls the same handler and would deadlock.
+    pub fn on_connection_state_change(
+        &self,
+        f: impl Fn(RTCPeerConnectionState) + Send + Sync + 'static,
+    ) {
+        self.0.pc.on_peer_connection_state_change(Box::new(
+            move |state: RTCPeerConnectionState| {
+                f(state);
+                Box::pin(async {})
+            },
+        ));
     }
 
     pub async fn new_video_track(

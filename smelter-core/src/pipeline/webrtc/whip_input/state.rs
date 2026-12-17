@@ -89,6 +89,20 @@ impl WhipInputsState {
         self.0.lock().unwrap().remove(input_ref);
     }
 
+    /// Remove the session only if it is still the active one, so a late call for an old session
+    /// does not affect the one that replaced it. Returns `None` if nothing was removed.
+    pub fn take_session(
+        &self,
+        input_ref: &Ref<InputId>,
+        session_id: &Arc<str>,
+    ) -> Option<WhipInputSession> {
+        let mut guard = self.0.lock().unwrap();
+        guard
+            .get_mut(input_ref)?
+            .session
+            .take_if(|session| &session.session_id == session_id)
+    }
+
     pub fn validate_session_id(
         &self,
         input_ref: &Ref<InputId>,

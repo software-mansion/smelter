@@ -1,8 +1,9 @@
 use std::{sync::Arc, time::Duration};
 
 use tokio::time::timeout;
-use tracing::{Instrument, Level, debug, span};
+use tracing::{Instrument, Level, debug, info, span, warn};
 use url::Url;
+use webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState;
 
 use crate::{
     AudioChannels,
@@ -45,6 +46,14 @@ const WHEP_INIT_TIMEOUT: Duration = Duration::from_secs(60);
 ///   `on_track`
 /// - Jitter buffer: `RtpJitterBufferMode::RealTime` produces timestamps already in the correct
 ///   time frame
+///
+/// ## Disconnect
+///
+/// - If the server disappears, the connection state changes to `Disconnected` after about 5s
+///   (it can still recover) and to `Failed` after about 30s.
+/// - On `Failed` the peer connection is closed, which ends the tracks and produces EOS. A
+///   `required` input blocks the queue until then.
+/// - The input stays registered after that. DELETE is sent when it is unregistered.
 /// - No way to reconnect
 ///
 /// ### Unsupported scenarios
@@ -128,7 +137,7 @@ async fn init_whep_client(
 
     listen_for_trickle_candidates(&pc, &client, session_url.clone());
 
-    pc.set_remote_description(answer).await?;
+    close_on_failure(&ctx, &pc, &input_ref);
 
     let queue_input = QueueInput::new(&ctx, &input_ref, options.queue_options);
     queue_input.set_stale_frame_timeout(ctx.stale_frame_timeout);
@@ -159,6 +168,9 @@ async fn init_whep_client(
         });
     }
 
+    // Handlers have to be registered earlier, tracks without a handler are dropped
+    pc.set_remote_description(answer).await?;
+
     Ok((
         Input::Whep(WhepInput {
             ctx,
@@ -169,4 +181,28 @@ async fn init_whep_client(
         InputInitInfo::Other,
         queue_input,
     ))
+}
+
+/// Closing the connection is the only way to end tracks when the server disappears, `read_rtp`
+/// does not return on its own.
+fn close_on_failure(ctx: &Arc<PipelineCtx>, pc: &RecvonlyPeerConnection, input_ref: &Ref<InputId>) {
+    let tokio_rt = ctx.tokio_rt.clone();
+    let weak_pc = pc.downgrade();
+    let input_ref = input_ref.clone();
+    pc.on_connection_state_change(move |state| match state {
+        // ICE can still recover from this state
+        RTCPeerConnectionState::Disconnected => {
+            warn!(input_id=%input_ref, "WHEP server disconnected");
+        }
+        RTCPeerConnectionState::Failed => {
+            warn!(input_id=%input_ref, "WHEP connection failed, closing");
+            let Some(pc) = weak_pc.upgrade() else { return };
+            tokio_rt.spawn(async move {
+                if let Err(err) = pc.close().await {
+                    warn!(%err, "Failed to close peer connection.");
+                }
+            });
+        }
+        state => info!(input_id=%input_ref, %state, "WHEP connection state changed"),
+    });
 }
