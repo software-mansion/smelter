@@ -119,7 +119,9 @@ pub enum WhipAudioEncoderOptions {
         /// Sample rate. Allowed values: [8000, 16000, 24000, 48000]. Defaults to `48000`.
         sample_rate: Option<u32>,
 
-        /// Specifies if forward error correction (FEC) should be used. Defaults to `false`.
+        /// Specifies if Opus in-band forward error correction (FEC) should be used. It is designed
+        /// for speech: with high packet loss, music might be encoded in a speech-oriented mode. It
+        /// has no effect with the `lowest_latency` preset. Defaults to `true`.
         forward_error_correction: Option<bool>,
     },
     Any,

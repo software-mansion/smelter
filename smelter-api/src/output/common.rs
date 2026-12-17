@@ -35,6 +35,8 @@ pub enum OpusEncoderPreset {
     /// and intelligibility matter most.
     Voip,
     /// Only use when lowest-achievable latency is what matters most.
+    ///
+    /// Forward error correction (FEC) is not supported with this preset. Enabling it has no effect.
     LowestLatency,
 }
 
