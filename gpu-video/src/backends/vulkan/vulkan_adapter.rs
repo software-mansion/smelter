@@ -147,6 +147,16 @@ impl<'a> VulkanAdapter<'a> {
             })
             .map(|(i, _)| i)?;
 
+        let graphics_transfer_compute_queue_idx = queues
+            .iter()
+            .enumerate()
+            .find(|(_, q)| {
+                q.queue_family_properties.queue_flags.contains(
+                    vk::QueueFlags::GRAPHICS | vk::QueueFlags::TRANSFER | vk::QueueFlags::COMPUTE,
+                )
+            })
+            .map(|(i, _)| i)?;
+
         let compute_queue_idx = queues
             .iter()
             .enumerate()
@@ -159,15 +169,18 @@ impl<'a> VulkanAdapter<'a> {
                         .queue_flags
                         .intersects(vk::QueueFlags::GRAPHICS)
             })
-            .map(|(i, _)| i)?;
-
-        let graphics_transfer_compute_queue_idx = queues
-            .iter()
-            .enumerate()
-            .find(|(_, q)| {
-                q.queue_family_properties.queue_flags.contains(
-                    vk::QueueFlags::GRAPHICS | vk::QueueFlags::TRANSFER | vk::QueueFlags::COMPUTE,
-                )
+            // Without a dedicated compute family, use any family with compute.
+            // NVIDIA Maxwell exposes compute only on the graphics family.
+            // In wgpu's family we need a second queue, because two threads must not
+            // submit to the same `VkQueue`.
+            .or_else(|| {
+                queues.iter().enumerate().find(|(i, q)| {
+                    q.queue_family_properties
+                        .queue_flags
+                        .contains(vk::QueueFlags::COMPUTE)
+                        && (*i != graphics_transfer_compute_queue_idx
+                            || q.queue_family_properties.queue_count >= 2)
+                })
             })
             .map(|(i, _)| i)?;
 
@@ -266,7 +279,8 @@ impl<'a> VulkanAdapter<'a> {
                 }),
                 graphics_transfer_compute: QueueIndex {
                     family_index: graphics_transfer_compute_queue_idx,
-                    queue_count: 1, // Currently we can only handle 1 queue
+                    // wgpu uses the first queue. A compute fallback in this family uses the second.
+                    queue_count: queue_counts[graphics_transfer_compute_queue_idx] as usize,
                     video_properties: video_properties[graphics_transfer_compute_queue_idx],
                     query_result_status_properties: query_result_status_properties
                         [graphics_transfer_compute_queue_idx],
