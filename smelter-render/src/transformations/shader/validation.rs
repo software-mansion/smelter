@@ -143,6 +143,7 @@ fn validate_type_equivalent(
         | naga::TypeInner::Sampler { .. }
         | naga::TypeInner::AccelerationStructure { .. }
         | naga::TypeInner::RayQuery { .. }
+        | naga::TypeInner::HitObject
         | naga::TypeInner::ValuePointer { .. } => {
             if expected_inner != provided_inner {
                 return Err(TypeEquivalenceError::TypeStructureMismatch {
@@ -348,6 +349,7 @@ pub(super) fn validate_params(
         | naga::TypeInner::Sampler { .. }
         | naga::TypeInner::AccelerationStructure { .. }
         | naga::TypeInner::RayQuery { .. }
+        | naga::TypeInner::HitObject
         | naga::TypeInner::CooperativeMatrix { .. }
         | naga::TypeInner::BindingArray { .. } => Err(ParametersValidationError::ForbiddenType(
             ty.inner.type_name(),
@@ -586,6 +588,7 @@ impl TypeInnerExt for naga::TypeInner {
             naga::TypeInner::Sampler { .. } => "sampler",
             naga::TypeInner::AccelerationStructure { .. } => "acceleration structure",
             naga::TypeInner::RayQuery { .. } => "ray query",
+            naga::TypeInner::HitObject => "hit object",
             naga::TypeInner::BindingArray { .. } => "binding array",
             naga::TypeInner::CooperativeMatrix { .. } => "cooperative matrix",
         }
@@ -635,6 +638,7 @@ impl TypeInnerExt for naga::TypeInner {
             naga::TypeInner::Sampler { .. } => "sampler".to_string(),
             naga::TypeInner::AccelerationStructure { .. } => "acceleration structure".to_string(),
             naga::TypeInner::RayQuery { .. } => "ray query".to_string(),
+            naga::TypeInner::HitObject => "hit object".to_string(),
             naga::TypeInner::BindingArray { base, size } => {
                 let size: Option<u32> = match size {
                     ArraySize::Constant(size) => Some(size.get()),

@@ -59,7 +59,7 @@ webrtc = "0.17.1"
 webrtc-util = "0.17.0"
 opus = "0.3.0"
 rubato = "1.0.0"
-glyphon = { git = "https://github.com/smelter-labs/glyphon", rev = "c784922" }
+glyphon = { git = "https://github.com/grovesNL/glyphon", rev = "8c1c2abdac42b08a4d835022809cd0be13d7fe06" }
 futures-util = "0.3.30"
 tokio = { version = "1", features = ["full"] }
 schemars = { version = "0.8.22", features = ["preserve_order"] }
@@ -71,8 +71,8 @@ utoipa = { version = "5.4.0", features = [
 ] }
 shared_memory = "0.12.4"
 h264-reader = "0.8.0"
-naga = "30.0.0"
-wgpu = { version = "30.0.0", default-features = false, features = [
+naga = "31.0.1"
+wgpu = { version = "31.0.1", default-features = false, features = [
     "wgsl",
     "dx12",
     "metal",

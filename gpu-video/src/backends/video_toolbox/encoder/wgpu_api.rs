@@ -90,6 +90,7 @@ impl<C: EncodeCodec> VTEncoder<C> {
                 | wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::STORAGE_BINDING,
             wgpu::TextureUses::UNINITIALIZED,
+            false,
             "gpu-video encoder input",
         )?;
 

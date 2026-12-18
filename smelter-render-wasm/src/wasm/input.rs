@@ -230,6 +230,7 @@ impl RendererInputs {
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
+            texture_binding_view_dimension: None,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::COPY_DST
                 | wgpu::TextureUsages::COPY_SRC

@@ -214,6 +214,7 @@ impl From<&TextComponent> for TextParams {
                 metrics_opt: None,
                 font_features: FontFeatures::default(),
                 letter_spacing_opt: None,
+                text_decoration: Default::default(),
             },
             content: text.text.clone(),
             font_size: text.font_size,
@@ -286,13 +287,12 @@ impl TextRendererCtx {
         );
 
         buffer.set_text(
-            font_system,
             &text_params.content,
             &text_params.attributes.as_attrs(),
             Shaping::Advanced,
             None,
         );
-        buffer.set_wrap(font_system, text_params.wrap);
+        buffer.set_wrap(text_params.wrap);
 
         let texture_size = match text_resolution {
             TextDimensions::Fixed { width, height } => Resolution {
@@ -303,7 +303,7 @@ impl TextRendererCtx {
                 max_width,
                 max_height,
             } => {
-                buffer.set_size(font_system, Some(max_width), Some(max_height));
+                buffer.set_size(Some(max_width), Some(max_height));
                 buffer.shape_until_scroll(font_system, false);
                 Self::get_text_resolution(
                     buffer.lines.iter(),
@@ -312,7 +312,7 @@ impl TextRendererCtx {
                 )
             }
             TextDimensions::FittedColumn { width, max_height } => {
-                buffer.set_size(font_system, Some(width), Some(max_height));
+                buffer.set_size(Some(width), Some(max_height));
                 buffer.shape_until_scroll(font_system, false);
                 let text_size = Self::get_text_resolution(
                     buffer.lines.iter(),
@@ -328,7 +328,6 @@ impl TextRendererCtx {
         };
 
         buffer.set_size(
-            font_system,
             Some(texture_size.width as f32),
             Some(texture_size.height as f32 + text_params.line_height),
         );

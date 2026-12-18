@@ -47,9 +47,8 @@ memchr = "2.7.4"
 rustc-hash = "2.1.1"
 thiserror = "2"
 tracing = "0.1.40"
-wgpu = { version = "30.0.0", optional = true, default-features = false, features = [
+wgpu = { version = "31.0.1", optional = true, default-features = false, features = [
     "std",
-    "parking_lot",
     "vulkan",
     "wgsl",
 ] }
@@ -60,7 +59,7 @@ ash = { workspace = true }
 vk-mem = "0.4.0"
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
-wgpu = { version = "30.0.0", optional = true, default-features = false, features = [
+wgpu = { version = "31.0.1", optional = true, default-features = false, features = [
     "metal",
 ] }
 objc2-video-toolbox = { version = "0.3.2", default-features = false, features = [
@@ -141,10 +140,9 @@ pollster = { workspace = true }
 [dev-dependencies]
 clap = { version = "4.5.20", features = ["derive"] }
 tracing-subscriber = "0.3.20"
-wgpu = { version = "30.0.0", default-features = false, features = [
+wgpu = { version = "31.0.1", default-features = false, features = [
     "std",
     "metal",
-    "parking_lot",
     "vulkan",
     "wgsl",
     "noop",
@@ -155,7 +153,7 @@ pollster = { workspace = true }
 
 [build-dependencies]
 cfg_aliases = "0.2.1"
-naga = { version = "30.0.0", features = [
+naga = { version = "31.0.1", features = [
     "spv-out",
     "wgsl-in",
 ], optional = true }

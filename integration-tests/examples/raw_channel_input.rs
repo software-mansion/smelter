@@ -195,6 +195,7 @@ fn create_texture(index: usize, device: &wgpu::Device, queue: &wgpu::Queue) -> w
             | wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
+        texture_binding_view_dimension: None,
     });
 
     queue.write_texture(

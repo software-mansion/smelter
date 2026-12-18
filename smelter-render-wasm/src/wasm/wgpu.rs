@@ -55,6 +55,7 @@ pub async fn create_wgpu_context() -> Result<(wgpu::Device, wgpu::Queue), JsValu
                 ..wgpu::Limits::downlevel_webgl2_defaults()
             },
             memory_hints: wgpu::MemoryHints::default(),
+            default_queue: wgpu::QueueDescriptor::default(),
             trace: wgpu::Trace::Off,
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
         })

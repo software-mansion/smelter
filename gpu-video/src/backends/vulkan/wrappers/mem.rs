@@ -305,6 +305,7 @@ impl<'a> EncodeInputImagePool<'a> {
                     usage: wgpu::hal::vulkan::conv::map_vk_image_usage(self.config.image_usages),
                     memory_flags: wgpu::hal::MemoryFlags::empty(),
                     view_formats: Vec::new(),
+                    texture_binding_view_dimension: None,
                 },
                 Some(Box::new(move || {
                     drop(image_clone);
@@ -325,8 +326,10 @@ impl<'a> EncodeInputImagePool<'a> {
                     format: wgpu::TextureFormat::NV12,
                     usage: image_usage_to_wgpu_texture_usages(self.config.image_usages),
                     view_formats: &[],
+                    texture_binding_view_dimension: None,
                 },
                 wgpu::TextureUses::UNINITIALIZED,
+                false,
             )
         };
 

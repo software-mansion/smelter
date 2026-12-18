@@ -25,6 +25,7 @@ pub fn new_texture(
         format,
         usage,
         view_formats,
+        texture_binding_view_dimension: None,
     })
 }
 
@@ -63,6 +64,7 @@ impl TextureExt for wgpu::Texture {
             format: self.format(),
             usage: self.usage(),
             view_formats,
+            texture_binding_view_dimension: self.texture_binding_view_dimension(),
         });
         encoder.copy_texture_to_texture(
             self.as_image_copy(),

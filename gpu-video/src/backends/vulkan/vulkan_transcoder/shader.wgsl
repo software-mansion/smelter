@@ -10,7 +10,14 @@ struct Immediates {
   output_number: u32,
   input_width: u32,
   input_height: u32,
-  scaling: array<u32, 8>,
+  scaling_0: u32,
+  scaling_1: u32,
+  scaling_2: u32,
+  scaling_3: u32,
+  scaling_4: u32,
+  scaling_5: u32,
+  scaling_6: u32,
+  scaling_7: u32,
 }
 
 var<immediate> imm: Immediates;
@@ -157,7 +164,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 
   let float_coords = (vec2<f32>(coords_output) + 0.5) / vec2<f32>(size);
   let input_size = vec2(imm.input_width, imm.input_height);
-  let algo = imm.scaling[i];
+  let scaling = array<u32, 8>(
+    imm.scaling_0, imm.scaling_1, imm.scaling_2, imm.scaling_3,
+    imm.scaling_4, imm.scaling_5, imm.scaling_6, imm.scaling_7,
+  );
+  let algo = scaling[i];
 
   var output_y: vec4<f32>;
   if algo == 2u {

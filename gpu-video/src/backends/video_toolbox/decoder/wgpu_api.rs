@@ -28,6 +28,7 @@ pub(crate) fn to_video_texture(
             | wgpu::TextureUsages::COPY_DST
             | wgpu::TextureUsages::TEXTURE_BINDING,
         wgpu::TextureUses::RESOURCE,
+        true,
         "gpu-video output",
     )?)
 }

@@ -671,6 +671,7 @@ impl<'a> VulkanDecoder<'a> {
                     dimension: wgpu::TextureDimension::D2,
                     sample_count: 1,
                     view_formats: Vec::new(),
+                    texture_binding_view_dimension: None,
                     format: wgpu::TextureFormat::NV12,
                     mip_level_count: 1,
                 },
@@ -698,10 +699,12 @@ impl<'a> VulkanDecoder<'a> {
                     dimension: wgpu::TextureDimension::D2,
                     sample_count: 1,
                     view_formats: &[],
+                    texture_binding_view_dimension: None,
                     format: wgpu::TextureFormat::NV12,
                     mip_level_count: 1,
                 },
                 wgpu::TextureUses::COPY_DST,
+                true,
             )
         };
 

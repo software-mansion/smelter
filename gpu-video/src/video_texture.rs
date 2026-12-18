@@ -179,6 +179,7 @@ impl<'a> VideoTexturePlane<'a> {
             mip_level_count: None,
             base_array_layer: 0,
             array_layer_count: None,
+            swizzle: Default::default(),
         })
     }
 

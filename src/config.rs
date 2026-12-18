@@ -527,8 +527,6 @@ fn wgpu_features_from_str(s: &str) -> Result<WgpuFeatures, String> {
             "PIPELINE_CACHE" => WgpuFeatures::PIPELINE_CACHE,
             "SHADER_INT64_ATOMIC_MIN_MAX" => WgpuFeatures::SHADER_INT64_ATOMIC_MIN_MAX,
             "SHADER_INT64_ATOMIC_ALL_OPS" => WgpuFeatures::SHADER_INT64_ATOMIC_ALL_OPS,
-            "VULKAN_GOOGLE_DISPLAY_TIMING" => WgpuFeatures::VULKAN_GOOGLE_DISPLAY_TIMING,
-            "VULKAN_EXTERNAL_MEMORY_WIN32" => WgpuFeatures::VULKAN_EXTERNAL_MEMORY_WIN32,
             "TEXTURE_INT64_ATOMIC" => WgpuFeatures::TEXTURE_INT64_ATOMIC,
             "UNIFORM_BUFFER_BINDING_ARRAYS" => WgpuFeatures::UNIFORM_BUFFER_BINDING_ARRAYS,
             "EXPERIMENTAL_MESH_SHADER" => WgpuFeatures::EXPERIMENTAL_MESH_SHADER,

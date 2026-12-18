@@ -170,6 +170,7 @@ pub(crate) fn video_texture_from_pixel_buffer(
     buffer: &cf::CFRetained<cv::CVBuffer>,
     usage: wgpu::TextureUsages,
     initial_use: wgpu::TextureUses,
+    cleared: bool,
     label: &str,
 ) -> Result<VideoTexture, MetalTextureError> {
     let PlaneTextures {
@@ -186,6 +187,7 @@ pub(crate) fn video_texture_from_pixel_buffer(
         wgpu::TextureFormat::R8Unorm,
         usage,
         initial_use,
+        cleared,
         &format!("{label} y plane"),
     );
     let uv_texture = plane_wgpu_texture(
@@ -196,6 +198,7 @@ pub(crate) fn video_texture_from_pixel_buffer(
         wgpu::TextureFormat::Rg8Unorm,
         usage,
         initial_use,
+        cleared,
         &format!("{label} uv plane"),
     );
 
@@ -219,6 +222,7 @@ fn plane_wgpu_texture(
     format: wgpu::TextureFormat,
     usage: wgpu::TextureUsages,
     initial_use: wgpu::TextureUses,
+    cleared: bool,
     label: &str,
 ) -> wgpu::Texture {
     unsafe {
@@ -247,8 +251,10 @@ fn plane_wgpu_texture(
                 format,
                 usage,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             },
             initial_use,
+            cleared,
         )
     }
 }

@@ -63,7 +63,7 @@ impl Renderer {
         let surface_texture_format = surface_capabilities
             .formats
             .iter()
-            .find(|f| f.is_srgb())
+            .find(|format| format.has_srgb_suffix())
             .copied()
             .unwrap_or(surface_capabilities.formats[0]);
 

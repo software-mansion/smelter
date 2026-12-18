@@ -211,6 +211,7 @@ impl WgpuState {
             dimension: wgpu::TextureDimension::D2,
             sample_count: 1,
             view_formats: &[],
+            texture_binding_view_dimension: None,
             mip_level_count: 1,
             size: wgpu::Extent3d {
                 width: width.get(),

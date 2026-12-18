@@ -152,6 +152,7 @@ impl VulkanDevice {
                     &wgpu::DeviceDescriptor {
                         label: Some("wgpu device created by the vulkan video decoder"),
                         memory_hints: wgpu::MemoryHints::default(),
+                        default_queue: wgpu::QueueDescriptor::default(),
                         required_limits: wgpu_limits,
                         required_features: wgpu_features,
                         trace: wgpu::Trace::Off,
