@@ -25,9 +25,10 @@ use crate::{
     decoders::{EventProcessorH264, VideoDecoderBackend},
     device::DecoderParameters,
     frame_sorter::{DecodeResult, FrameSorter},
+    parameters::OutputBytestreamFormatH264,
     parser::{
         decoder_instructions::DecoderInstruction,
-        h264::{AccessUnit, OutputBytestreamFormatH264, ParserH264, ParserOptionsH264},
+        h264::{AccessUnit, ParserH264, ParserOptionsH264},
         reference_manager::DecodeInformation,
     },
 };

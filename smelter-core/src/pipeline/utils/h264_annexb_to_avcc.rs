@@ -76,6 +76,13 @@ pub(crate) fn build_avc_decoder_config(data: &[u8]) -> Option<Bytes> {
         }
     }
 
+    build_avc_decoder_config_from_params(&sps_list, &pps_list)
+}
+
+pub(crate) fn build_avc_decoder_config_from_params(
+    sps_list: &[&[u8]],
+    pps_list: &[&[u8]],
+) -> Option<Bytes> {
     let first_sps = *sps_list.first()?;
     let &[_, profile, compatibility, level, ..] = first_sps else {
         return None;
@@ -107,13 +114,13 @@ pub(crate) fn build_avc_decoder_config(data: &[u8]) -> Option<Bytes> {
     buf.put_u8(0xFF); // lengthSizeMinusOne = 3 (4 bytes)
 
     buf.put_u8(0xE0 | sps_list.len() as u8);
-    for sps in &sps_list {
+    for sps in sps_list {
         buf.put_u16(sps.len() as u16);
         buf.extend_from_slice(sps);
     }
 
     buf.put_u8(pps_list.len() as u8);
-    for pps in &pps_list {
+    for pps in pps_list {
         buf.put_u16(pps.len() as u16);
         buf.extend_from_slice(pps);
     }

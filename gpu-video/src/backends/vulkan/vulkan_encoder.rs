@@ -290,17 +290,18 @@ pub(crate) struct InFlightEncodeResources {
     _view: ImageView,
 }
 
-pub(crate) struct EncodeSubmission {
+pub(crate) struct EncodeSubmission<C: EncodeCodec> {
     pub(crate) is_idr: bool,
     pub(crate) wait_value: SemaphoreWaitValue,
     pub(crate) pts: Option<u64>,
     prepended_stream_params: Vec<u8>,
+    bytestream_format: C::OutputBytestreamFormat,
     query: ResultQuery<EncodeFeedback>,
     output_buffer: Option<EncodeOutputBuffer>,
     _in_flight_resources: InFlightEncodeResources,
 }
 
-impl Drop for EncodeSubmission {
+impl<C: EncodeCodec> Drop for EncodeSubmission<C> {
     fn drop(&mut self) {
         if let Some(output_buffer) = self.output_buffer.take() {
             output_buffer.release_to_pool();
@@ -308,23 +309,23 @@ impl Drop for EncodeSubmission {
     }
 }
 
-impl EncodeSubmission {
+impl<C: EncodeCodec> EncodeSubmission<C> {
     pub(crate) fn download(mut self) -> Result<EncodedOutputChunk<Vec<u8>>, VulkanEncoderError> {
         let feedback = self.query.get_result_blocking()?;
         if feedback.status != vk::QueryResultStatusKHR::COMPLETE {
             return Err(VulkanEncoderError::EncodeOperationFailed(feedback.status));
         }
 
-        let mut output = std::mem::take(&mut self.prepended_stream_params);
-
         let output_buffer = self.output_buffer.as_mut().unwrap();
-        let encoded = unsafe {
+        let mut encoded = unsafe {
             output_buffer.buffer.download_data_from_buffer_at(
                 feedback.offset as usize,
                 feedback.bytes_written as usize,
             )?
         };
 
+        let mut output = std::mem::take(&mut self.prepended_stream_params);
+        C::convert_output_bytestream(self.bytestream_format, &mut encoded);
         output.extend_from_slice(&encoded);
 
         Ok(EncodedOutputChunk {
@@ -352,6 +353,7 @@ pub(crate) struct FullEncoderParameters<C: EncodeCodec> {
     pub(crate) color_space: ColorSpace,
     pub(crate) color_range: ColorRange,
     pub(crate) max_in_flight_submissions: u32,
+    pub(crate) bytestream_format: C::OutputBytestreamFormat,
 }
 
 impl<C: EncodeCodec> From<&FullEncoderParameters<C>> for vk::VideoEncodeUsageInfoKHR<'_> {
@@ -376,6 +378,7 @@ pub(crate) struct VulkanEncoder<'a, C: EncodeCodec> {
     active_reference_slots: VecDeque<(usize, C::ReferenceInfo)>,
     rate_control: RateControl,
     inline_stream_params: bool,
+    bytestream_format: C::OutputBytestreamFormat,
     encoding_device: Arc<EncodingDevice>,
 }
 
@@ -498,6 +501,7 @@ impl<'a, C: EncodeCodec + 'a> VulkanEncoder<'a, C> {
             output_buffer_pool,
             rate_control: parameters.rate_control,
             inline_stream_params: parameters.inline_stream_params,
+            bytestream_format: parameters.bytestream_format,
         })
     }
 
@@ -507,7 +511,7 @@ impl<'a, C: EncodeCodec + 'a> VulkanEncoder<'a, C> {
         additional_wait: Option<WaitInfo>,
         force_idr: bool,
         pts: Option<u64>,
-    ) -> Result<EncodeSubmission, VulkanEncoderError> {
+    ) -> Result<EncodeSubmission<C>, VulkanEncoderError> {
         let query = self.query_pool.query();
         let output_buffer = self.output_buffer_pool.buffer()?;
 
@@ -735,7 +739,7 @@ impl<'a, C: EncodeCodec + 'a> VulkanEncoder<'a, C> {
         self.idr_period_counter %= self.idr_period;
 
         let prepended_stream_params = if is_idr && self.inline_stream_params {
-            self.stream_parameters(C::codec_write_parameters_info_all())?
+            self.inline_stream_parameters()?
         } else {
             Vec::new()
         };
@@ -753,6 +757,7 @@ impl<'a, C: EncodeCodec + 'a> VulkanEncoder<'a, C> {
             wait_value,
             pts,
             prepended_stream_params,
+            bytestream_format: self.bytestream_format,
             query,
             output_buffer: Some(output_buffer),
             _in_flight_resources: in_flight_resources,
@@ -857,7 +862,27 @@ impl<'a, C: EncodeCodec + 'a> VulkanEncoder<'a, C> {
         self.session_resources.rate_control = rate_control;
     }
 
+    fn inline_stream_parameters(&self) -> Result<Vec<u8>, VulkanEncoderError> {
+        let mut stream_params = Vec::new();
+        for info in C::codec_write_parameters_info_all(self.bytestream_format) {
+            let mut data = self.encoded_session_parameters(info)?;
+            C::convert_output_bytestream(self.bytestream_format, &mut data);
+            stream_params.append(&mut data);
+        }
+
+        Ok(stream_params)
+    }
+
     pub fn stream_parameters(
+        &self,
+        info: C::CodecWriteParametersInfo,
+    ) -> Result<Vec<u8>, VulkanEncoderError> {
+        let mut data = self.encoded_session_parameters(info)?;
+        C::convert_stream_parameters(self.bytestream_format, &mut data);
+        Ok(data)
+    }
+
+    fn encoded_session_parameters(
         &self,
         info: C::CodecWriteParametersInfo,
     ) -> Result<Vec<u8>, VulkanEncoderError> {

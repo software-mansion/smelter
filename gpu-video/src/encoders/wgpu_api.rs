@@ -102,7 +102,8 @@ impl WgpuTexturesEncoderH264 {
         self.backend.flush()
     }
 
-    /// Retrieve encoded SPS NAL units from the video session parameters, in Annex B.
+    /// Retrieve encoded SPS NAL units from the video session parameters, in Annex B, or
+    /// with 2-byte length prefixes for AVCC output.
     ///
     /// Useful when `inline_stream_params` is `false` and the parameters need to be
     /// sent out-of-band (e.g. in RTMP or MP4 headers).
@@ -114,7 +115,8 @@ impl WgpuTexturesEncoderH264 {
         self.backend.sps()
     }
 
-    /// Retrieve encoded PPS NAL units from the video session parameters, in Annex B.
+    /// Retrieve encoded PPS NAL units from the video session parameters, in Annex B, or
+    /// with 2-byte length prefixes for AVCC output.
     ///
     /// Useful when `inline_stream_params` is `false` and the parameters need to be
     /// sent out-of-band (e.g. in RTMP or MP4 headers).
@@ -170,7 +172,8 @@ impl WgpuTexturesEncoderH265 {
         self.backend.flush()
     }
 
-    /// Retrieve encoded VPS NAL units from the video session parameters, in Annex B.
+    /// Retrieve encoded VPS NAL units from the video session parameters, in Annex B, or
+    /// with 2-byte length prefixes for HVCC output.
     ///
     /// Useful when `inline_stream_params` is `false` and the parameters need to be
     /// sent out-of-band (e.g. in RTMP or MP4 headers).
@@ -182,7 +185,8 @@ impl WgpuTexturesEncoderH265 {
         self.backend.vps()
     }
 
-    /// Retrieve encoded SPS NAL units from the video session parameters, in Annex B.
+    /// Retrieve encoded SPS NAL units from the video session parameters, in Annex B, or
+    /// with 2-byte length prefixes for HVCC output.
     ///
     /// Useful when `inline_stream_params` is `false` and the parameters need to be
     /// sent out-of-band (e.g. in RTMP or MP4 headers).
@@ -194,7 +198,8 @@ impl WgpuTexturesEncoderH265 {
         self.backend.sps()
     }
 
-    /// Retrieve encoded PPS NAL units from the video session parameters, in Annex B.
+    /// Retrieve encoded PPS NAL units from the video session parameters, in Annex B, or
+    /// with 2-byte length prefixes for HVCC output.
     ///
     /// Useful when `inline_stream_params` is `false` and the parameters need to be
     /// sent out-of-band (e.g. in RTMP or MP4 headers).

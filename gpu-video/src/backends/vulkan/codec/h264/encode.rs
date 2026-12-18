@@ -4,18 +4,19 @@ use ash::vk;
 
 use crate::{
     backends::vulkan::codec::{
-        EncodeCodec,
+        EncodeCodec, annexb_nalu_to_length_prefixed,
         h264::{
             H264Codec,
             parameters::{VkH264PictureParameterSet, VkH264SequenceParameterSet},
         },
+        nalu_to_u16_length_prefixed,
     },
     backends::vulkan::vulkan_device::caps::{
         NativeEncodeProfileCapabilities, NativeEncodeQualityLevelProperties,
     },
     backends::vulkan::vulkan_encoder::{FullEncoderParameters, VulkanEncoderError},
     backends::vulkan::wrappers::ProfileInfo,
-    parameters::RateControl,
+    parameters::{OutputBytestreamFormatH264, RateControl},
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -293,10 +294,39 @@ impl EncodeCodec for H264Codec {
             .std_sps_id(0)
             .std_pps_id(0)
     }
-    fn codec_write_parameters_info_all() -> Self::CodecWriteParametersInfo {
-        H264WriteParametersInfo {
-            write_sps: true,
-            write_pps: true,
+    type OutputBytestreamFormat = OutputBytestreamFormatH264;
+    fn codec_write_parameters_info_all(
+        format: Self::OutputBytestreamFormat,
+    ) -> Vec<Self::CodecWriteParametersInfo> {
+        match format {
+            OutputBytestreamFormatH264::AnnexB => {
+                vec![Self::CodecWriteParametersInfo {
+                    write_sps: true,
+                    write_pps: true,
+                }]
+            }
+            OutputBytestreamFormatH264::Avcc => vec![
+                Self::CodecWriteParametersInfo {
+                    write_sps: true,
+                    write_pps: false,
+                },
+                Self::CodecWriteParametersInfo {
+                    write_sps: false,
+                    write_pps: true,
+                },
+            ],
+        }
+    }
+    fn convert_output_bytestream(format: Self::OutputBytestreamFormat, data: &mut Vec<u8>) {
+        match format {
+            OutputBytestreamFormatH264::AnnexB => {}
+            OutputBytestreamFormatH264::Avcc => annexb_nalu_to_length_prefixed(data),
+        }
+    }
+    fn convert_stream_parameters(format: Self::OutputBytestreamFormat, data: &mut Vec<u8>) {
+        match format {
+            OutputBytestreamFormatH264::AnnexB => {}
+            OutputBytestreamFormatH264::Avcc => nalu_to_u16_length_prefixed(data),
         }
     }
 

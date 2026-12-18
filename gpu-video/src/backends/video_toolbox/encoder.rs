@@ -32,7 +32,10 @@ use crate::{
         VideoEncoderBackend, VideoEncoderParametersInfoH264, VideoEncoderParametersInfoH265,
     },
     in_flight_tracker::{InFlightTracker, SubmissionToken},
-    parameters::{EncoderPreset, EncoderUsage, ProfileH264, ProfileH265, RateControl},
+    parameters::{
+        EncoderPreset, EncoderUsage, OutputBytestreamFormatH264, OutputBytestreamFormatH265,
+        ProfileH264, ProfileH265, RateControl,
+    },
 };
 
 #[cfg(metal_interop)]
@@ -47,6 +50,7 @@ const ANNEX_B_START_CODE: [u8; 4] = [0, 0, 0, 1];
 
 pub(crate) trait EncodeCodec: Send + 'static {
     type Profile: Copy + std::fmt::Debug + Send;
+    type OutputBytestreamFormat: Copy + Default + std::fmt::Debug + Send + Sync;
 
     /// parsed out of the session's current `CMFormatDescription`
     type StreamParameters: Send;
@@ -57,6 +61,7 @@ pub(crate) trait EncodeCodec: Send + 'static {
 
     fn stream_parameters(
         format_description: &cm::CMFormatDescription,
+        output_format: Self::OutputBytestreamFormat,
     ) -> Result<Self::StreamParameters, OSStatusError>;
 
     fn keyframe_prefix(parameters: &Self::StreamParameters) -> &[u8];
@@ -64,6 +69,7 @@ pub(crate) trait EncodeCodec: Send + 'static {
     fn write_sample(
         sample: &cm::CMBlockBuffer,
         parameters: &Self::StreamParameters,
+        format: Self::OutputBytestreamFormat,
         output: &mut Vec<u8>,
     ) -> Result<(), VTEncoderError>;
 }
@@ -75,11 +81,14 @@ pub(crate) struct ParameterSetInfo {
 
 pub(crate) trait H26xCodec: Send + 'static {
     type Profile: Copy + std::fmt::Debug + Send;
+    type OutputBytestreamFormat: Copy + Default + std::fmt::Debug + Send + Sync;
     type ParameterSetKind: Copy + PartialEq + Send + std::fmt::Display;
 
     const CODEC_TYPE: cm::CMVideoCodecType;
 
     fn profile_level(profile: Self::Profile) -> &'static cf::CFString;
+
+    fn is_annex_b_format(format: Self::OutputBytestreamFormat) -> bool;
 
     fn parameter_set_info(
         format_description: &cm::CMFormatDescription,
@@ -95,6 +104,7 @@ pub(crate) trait H26xCodec: Send + 'static {
 
 impl<C: H26xCodec> EncodeCodec for C {
     type Profile = C::Profile;
+    type OutputBytestreamFormat = C::OutputBytestreamFormat;
     type StreamParameters = H26xStreamParameters<C::ParameterSetKind>;
 
     const CODEC_TYPE: cm::CMVideoCodecType = C::CODEC_TYPE;
@@ -105,8 +115,9 @@ impl<C: H26xCodec> EncodeCodec for C {
 
     fn stream_parameters(
         format_description: &cm::CMFormatDescription,
+        output_format: Self::OutputBytestreamFormat,
     ) -> Result<Self::StreamParameters, OSStatusError> {
-        H26xStreamParameters::from_description::<C>(format_description)
+        H26xStreamParameters::from_description::<C>(format_description, output_format)
     }
 
     fn keyframe_prefix(parameters: &Self::StreamParameters) -> &[u8] {
@@ -116,9 +127,15 @@ impl<C: H26xCodec> EncodeCodec for C {
     fn write_sample(
         sample: &cm::CMBlockBuffer,
         parameters: &Self::StreamParameters,
+        format: Self::OutputBytestreamFormat,
         output: &mut Vec<u8>,
     ) -> Result<(), VTEncoderError> {
-        write_sample_as_annex_b(sample, parameters.sample_nal_length_size, output)
+        write_sample_nalus(
+            sample,
+            parameters.sample_nal_length_size,
+            C::is_annex_b_format(format),
+            output,
+        )
     }
 }
 
@@ -129,7 +146,8 @@ struct ParameterSetRange<Kind> {
 }
 
 pub(crate) struct H26xStreamParameters<ParameterSetKind> {
-    /// All parameter sets in Annex B, in the order the `CMFormatDescription` lists them.
+    /// All parameter sets in the output bytestream format, in the order the `CMFormatDescription`
+    /// lists them.
     configuration: Vec<u8>,
     parameter_sets: Vec<ParameterSetRange<ParameterSetKind>>,
     sample_nal_length_size: usize,
@@ -140,7 +158,9 @@ impl<ParameterSetKind: Copy + PartialEq + std::fmt::Display>
 {
     fn from_description<C: H26xCodec<ParameterSetKind = ParameterSetKind>>(
         format_description: &cm::CMFormatDescription,
+        output_format: C::OutputBytestreamFormat,
     ) -> Result<Self, OSStatusError> {
+        let use_annex_b = C::is_annex_b_format(output_format);
         let info = C::parameter_set_info(format_description)?;
         let mut state = Self {
             configuration: Vec::new(),
@@ -149,7 +169,8 @@ impl<ParameterSetKind: Copy + PartialEq + std::fmt::Display>
         };
 
         for index in 0..info.count {
-            state.push_parameter_set::<C>(C::parameter_set(format_description, index)?);
+            state
+                .push_parameter_set::<C>(C::parameter_set(format_description, index)?, use_annex_b);
         }
 
         Ok(state)
@@ -158,23 +179,40 @@ impl<ParameterSetKind: Copy + PartialEq + std::fmt::Display>
     fn push_parameter_set<C: H26xCodec<ParameterSetKind = ParameterSetKind>>(
         &mut self,
         nal: &[u8],
+        use_annex_b: bool,
     ) {
         if let Some(kind) = C::parameter_set_kind(nal) {
-            self.configuration.extend_from_slice(&ANNEX_B_START_CODE);
+            if use_annex_b {
+                self.configuration.extend_from_slice(&ANNEX_B_START_CODE);
+            } else {
+                self.configuration
+                    .extend_from_slice(&(nal.len() as u32).to_be_bytes());
+            }
             self.configuration.extend_from_slice(nal);
 
-            let start = self.configuration.len() - nal.len() - 4;
+            let start = self.configuration.len() - nal.len();
             let end = self.configuration.len();
+
             self.parameter_sets
                 .push(ParameterSetRange { kind, start, end });
         }
     }
 
-    fn parameter_sets_of(&self, wanted: ParameterSetKind) -> Result<Vec<u8>, VTEncoderError> {
+    fn parameter_sets_of(
+        &self,
+        wanted: ParameterSetKind,
+        use_annex_b: bool,
+    ) -> Result<Vec<u8>, VTEncoderError> {
         let mut output = Vec::new();
         for range in &self.parameter_sets {
             if range.kind == wanted {
-                output.extend_from_slice(&self.configuration[range.start..range.end]);
+                let nal = &self.configuration[range.start..range.end];
+                if use_annex_b {
+                    output.extend_from_slice(&ANNEX_B_START_CODE);
+                } else {
+                    output.extend_from_slice(&(nal.len() as u16).to_be_bytes());
+                }
+                output.extend_from_slice(nal);
             }
         }
 
@@ -222,6 +260,7 @@ pub(crate) struct H264Codec;
 
 impl H26xCodec for H264Codec {
     type Profile = ProfileH264;
+    type OutputBytestreamFormat = OutputBytestreamFormatH264;
     type ParameterSetKind = ParameterSetH264;
 
     const CODEC_TYPE: cm::CMVideoCodecType = cm::kCMVideoCodecType_H264;
@@ -233,6 +272,13 @@ impl H26xCodec for H264Codec {
                 ProfileH264::Main => vt::kVTProfileLevel_H264_Main_AutoLevel,
                 ProfileH264::High => vt::kVTProfileLevel_H264_High_AutoLevel,
             }
+        }
+    }
+
+    fn is_annex_b_format(format: OutputBytestreamFormatH264) -> bool {
+        match format {
+            OutputBytestreamFormatH264::AnnexB => true,
+            OutputBytestreamFormatH264::Avcc => false,
         }
     }
 
@@ -269,6 +315,7 @@ pub(crate) struct H265Codec;
 
 impl H26xCodec for H265Codec {
     type Profile = ProfileH265;
+    type OutputBytestreamFormat = OutputBytestreamFormatH265;
     type ParameterSetKind = ParameterSetH265;
 
     const CODEC_TYPE: cm::CMVideoCodecType = cm::kCMVideoCodecType_HEVC;
@@ -278,6 +325,13 @@ impl H26xCodec for H265Codec {
             match profile {
                 ProfileH265::Main => vt::kVTProfileLevel_HEVC_Main_AutoLevel,
             }
+        }
+    }
+
+    fn is_annex_b_format(format: OutputBytestreamFormatH265) -> bool {
+        match format {
+            OutputBytestreamFormatH265::AnnexB => true,
+            OutputBytestreamFormatH265::Hvcc => false,
         }
     }
 
@@ -379,7 +433,7 @@ pub(crate) struct VTEncoder<C: EncodeCodec> {
     picture_byte_size: usize,
     max_in_flight_submissions: u32,
     input_parameters: VideoParameters,
-    output_parameters: EncoderOutputParameters<C::Profile>,
+    output_parameters: EncoderOutputParameters<C::Profile, C::OutputBytestreamFormat>,
     in_flight: InFlightTracker,
     output_state: Arc<Mutex<OutputState<C>>>,
     encode_failed: Arc<AtomicBool>,
@@ -460,6 +514,7 @@ struct OutputState<C: EncodeCodec> {
     prefetched_stream_format: Option<StreamFormat<C>>,
     previous_keyframe_prefix: Option<Vec<u8>>,
     inline_stream_params: bool,
+    bytestream_format: C::OutputBytestreamFormat,
     parameters_changed_mid_stream: bool,
     on_chunk_callback: Box<dyn FnMut(EncodedOutputChunk<Vec<u8>>) + Send>,
     session_invalidated: bool,
@@ -470,7 +525,7 @@ struct OutputState<C: EncodeCodec> {
 impl<C: EncodeCodec> VTEncoder<C> {
     pub(crate) fn new(
         input_parameters: VideoParameters,
-        output_parameters: EncoderOutputParameters<C::Profile>,
+        output_parameters: EncoderOutputParameters<C::Profile, C::OutputBytestreamFormat>,
         max_in_flight_submissions: u32,
         on_chunk_callback: Box<dyn FnMut(EncodedOutputChunk<Vec<u8>>) + Send>,
     ) -> Result<Self, VideoEncoderError> {
@@ -486,7 +541,7 @@ impl<C: EncodeCodec> VTEncoder<C> {
     #[cfg(metal_interop)]
     pub(crate) fn new_metal(
         input_parameters: VideoParameters,
-        output_parameters: EncoderOutputParameters<C::Profile>,
+        output_parameters: EncoderOutputParameters<C::Profile, C::OutputBytestreamFormat>,
         max_in_flight_submissions: u32,
         device: &ProtocolObject<dyn mtl::MTLDevice>,
         on_chunk_callback: Box<dyn FnMut(EncodedOutputChunk<Vec<u8>>) + Send>,
@@ -512,7 +567,7 @@ impl<C: EncodeCodec> VTEncoder<C> {
 
     fn create(
         input_parameters: VideoParameters,
-        output_parameters: EncoderOutputParameters<C::Profile>,
+        output_parameters: EncoderOutputParameters<C::Profile, C::OutputBytestreamFormat>,
         max_in_flight_submissions: u32,
         metal_compatible_input: bool,
         on_chunk_callback: Box<dyn FnMut(EncodedOutputChunk<Vec<u8>>) + Send>,
@@ -551,6 +606,7 @@ impl<C: EncodeCodec> VTEncoder<C> {
                 prefetched_stream_format: None,
                 previous_keyframe_prefix: None,
                 inline_stream_params: output_parameters.inline_stream_params.unwrap_or(true),
+                bytestream_format: output_parameters.bytestream_format.unwrap_or_default(),
                 parameters_changed_mid_stream: false,
                 on_chunk_callback,
                 session_invalidated: false,
@@ -571,7 +627,7 @@ impl<C: EncodeCodec> VTEncoder<C> {
 
     fn build_session(
         input_parameters: VideoParameters,
-        output_parameters: &EncoderOutputParameters<C::Profile>,
+        output_parameters: &EncoderOutputParameters<C::Profile, C::OutputBytestreamFormat>,
         metal_compatible_input: bool,
     ) -> Result<Session, VTEncoderError> {
         let width = dimension_to_i32(input_parameters.width.get(), "input_parameters.width")?;
@@ -899,6 +955,7 @@ impl<C: EncodeCodec> VTEncoder<C> {
             &buffer,
             unsafe { cm::CMTime::new(0, self.time_scale) },
             self.frame_duration(),
+            self.output_parameters.bytestream_format.unwrap_or_default(),
         )
     }
 }
@@ -935,7 +992,12 @@ impl<C: EncodeCodec> OutputState<C> {
 
         let block_buffer = unsafe { sample.data_buffer() }.ok_or(VTEncoderError::NoDataBuffer)?;
 
-        C::write_sample(&block_buffer, &stream_format.parameters, &mut data)?;
+        C::write_sample(
+            &block_buffer,
+            &stream_format.parameters,
+            self.bytestream_format,
+            &mut data,
+        )?;
 
         Ok(EncodedOutputChunk {
             data,
@@ -962,7 +1024,8 @@ impl<C: EncodeCodec> OutputState<C> {
             return Ok(());
         }
 
-        let stream_format = StreamFormat::<C>::from_description(description)?;
+        let stream_format =
+            StreamFormat::<C>::from_description(description, self.bytestream_format)?;
         let keyframe_prefix = C::keyframe_prefix(&stream_format.parameters);
 
         let expected_keyframe_prefix = match &self.stream_format {
@@ -1021,8 +1084,12 @@ impl<C: EncodeCodec> VideoEncoderBackend for VTEncoder<C> {
 
 impl<C: H26xCodec> VTEncoder<C> {
     fn parameter_set(&self, wanted: C::ParameterSetKind) -> Result<Vec<u8>, VideoEncoderError> {
+        let use_annex_b =
+            C::is_annex_b_format(self.output_parameters.bytestream_format.unwrap_or_default());
         if let Some(stream_format) = self.output_state.lock().unwrap().known_stream_format() {
-            return Ok(stream_format.parameters.parameter_sets_of(wanted)?);
+            return Ok(stream_format
+                .parameters
+                .parameter_sets_of(wanted, use_annex_b)?);
         }
 
         let prefetched = self.prefetch_stream_format()?;
@@ -1035,7 +1102,7 @@ impl<C: H26xCodec> VTEncoder<C> {
             .known_stream_format()
             .ok_or(VTEncoderError::NoFormatDescription)?
             .parameters
-            .parameter_sets_of(wanted)?)
+            .parameter_sets_of(wanted, use_annex_b)?)
     }
 }
 
@@ -1242,6 +1309,7 @@ impl Session {
         buffer: &cv::CVBuffer,
         presentation_time_stamp: cm::CMTime,
         duration: cm::CMTime,
+        format: C::OutputBytestreamFormat,
     ) -> Result<StreamFormat<C>, VTEncoderError> {
         let (sender, receiver) = mpsc::channel();
         let output_block = encode_output_block(
@@ -1249,7 +1317,7 @@ impl Session {
                 let stream_format = encoded_sample(status, flags, sample).and_then(|sample| {
                     let description = unsafe { sample.format_description() }
                         .ok_or(VTEncoderError::NoFormatDescription)?;
-                    StreamFormat::from_description(description)
+                    StreamFormat::from_description(description, format)
                 });
                 let _ = sender.send(stream_format);
             },
@@ -1280,9 +1348,10 @@ impl Session {
 impl<C: EncodeCodec> StreamFormat<C> {
     fn from_description(
         description: cf::CFRetained<cm::CMFormatDescription>,
+        output_format: C::OutputBytestreamFormat,
     ) -> Result<Self, VTEncoderError> {
         Ok(Self {
-            parameters: C::stream_parameters(&description)?,
+            parameters: C::stream_parameters(&description, output_format)?,
             description,
         })
     }
@@ -1291,7 +1360,7 @@ impl<C: EncodeCodec> StreamFormat<C> {
 fn configure_session<C: EncodeCodec>(
     session: &vt::VTCompressionSession,
     input_parameters: VideoParameters,
-    output_parameters: &EncoderOutputParameters<C::Profile>,
+    output_parameters: &EncoderOutputParameters<C::Profile, C::OutputBytestreamFormat>,
     apply_preset_base: bool,
 ) -> Result<(), VTEncoderError> {
     // the explicit sets below override it
@@ -1364,11 +1433,11 @@ fn configure_session<C: EncodeCodec>(
     Ok(())
 }
 
-fn configure_rate_control<P>(
+fn configure_rate_control<P, F>(
     session: &vt::VTCompressionSession,
     set_required: &impl Fn(&'static str, &cf::CFString, &cf::CFType) -> Result<(), VTEncoderError>,
     set_optional: &impl Fn(&'static str, &cf::CFString, &cf::CFType),
-    output_parameters: &EncoderOutputParameters<P>,
+    output_parameters: &EncoderOutputParameters<P, F>,
 ) -> Result<(), VTEncoderError> {
     match output_parameters.rate_control {
         RateControl::EncoderDefault => {}
@@ -1623,12 +1692,28 @@ fn is_keyframe(sample: &cm::CMSampleBuffer) -> bool {
     }
 }
 
-fn write_sample_as_annex_b(
+fn write_sample_nalus(
     data: &cm::CMBlockBuffer,
     nal_length_size: usize,
+    use_annex_b: bool,
     output: &mut Vec<u8>,
 ) -> Result<(), VTEncoderError> {
     let full_len = unsafe { data.data_length() };
+
+    if !use_annex_b && nal_length_size == 4 {
+        let start_in_output = output.len();
+        output.resize(start_in_output + full_len, 0);
+        unsafe {
+            data.copy_data_bytes(
+                0,
+                full_len,
+                NonNull::from(&mut output[start_in_output..]).cast(),
+            )
+            .osstatus()?;
+        }
+        return Ok(());
+    }
+
     output.reserve(full_len);
 
     let mut offset = 0;
@@ -1646,7 +1731,11 @@ fn write_sample_as_annex_b(
         let nal_length = u32::from_be_bytes(nal_length);
         let nal_start = offset + nal_length_size;
 
-        output.extend_from_slice(&ANNEX_B_START_CODE);
+        if use_annex_b {
+            output.extend_from_slice(&ANNEX_B_START_CODE);
+        } else {
+            output.extend_from_slice(&nal_length.to_be_bytes());
+        }
         let start_in_output = output.len();
         output.resize(output.len() + nal_length as usize, 0);
 
