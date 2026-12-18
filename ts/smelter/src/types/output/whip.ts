@@ -121,7 +121,9 @@ export type WhipAudioEncoderOptions =
        */
       sampleRate?: number;
       /**
-       * Specifies if forward error correction (FEC) should be used. Defaults to `false`.
+       * Specifies if Opus in-band forward error correction (FEC) should be used. It is designed for
+       * speech: with high packet loss, music might be encoded in a speech-oriented mode. It has no
+       * effect with the `lowest_latency` preset. Defaults to `true`.
        */
       forwardErrorCorrection?: boolean;
     }

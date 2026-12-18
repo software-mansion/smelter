@@ -135,11 +135,13 @@ pub enum MoqClientAudioEncoderOptions {
         /// Sample rate. Allowed values: [8000, 16000, 24000, 48000]. Defaults to `48000`.
         sample_rate: Option<u32>,
 
-        /// Specifies if forward error correction (FEC) should be used. Defaults to `false`.
+        /// Specifies if Opus in-band forward error correction (FEC) should be used. It is designed
+        /// for speech: with high packet loss, music might be encoded in a speech-oriented mode. It
+        /// has no effect with the `lowest_latency` preset. Defaults to `false`.
         forward_error_correction: Option<bool>,
 
-        /// Expected packet loss. When `forward_error_correction` is set to `true`, then this value
-        /// should be greater than `0`. Allowed values: [0, 100];
+        /// Expected packet loss in percent. If it is `0`, then `forward_error_correction` has no
+        /// effect. Allowed values: [0, 100].
         ///
         /// Defaults to `0`.
         expected_packet_loss: Option<u32>,
