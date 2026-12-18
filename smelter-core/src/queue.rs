@@ -83,6 +83,9 @@ impl From<&PipelineOptions> for QueueOptions {
 ///   one starts once the current one is done. Callers can force an early swap with
 ///   `abort_old_track_group`. At most `MAX_PENDING_TRACK_GROUPS` groups can be pending;
 ///   `queue_new_track_group` blocks until there is room.
+/// - A track is done once its EOS was emitted. After queue start it is delivered in a batch.
+///   Before start, when there are no batches, the EOS event is emitted once the track ended and
+///   has nothing left to play.
 /// - Independent track groups (`queue_new_independent_track_group`) start without tracks;
 ///   tracks are added with `IndependentTrackGroup::add_video_track`/`add_audio_track` and
 ///   removed by dropping their sender. A track added while the previous one of the same kind

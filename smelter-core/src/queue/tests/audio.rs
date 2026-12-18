@@ -1031,8 +1031,9 @@ mod required_input {
         assert_empty_audio_batch(&queue.next_audio_batch().unwrap(), ms(100), true);
     }
 
-    /// EOS is delivered even when the track ends before its offset resolves
-    /// (a `FromStart` offset is only resolved when the first batch arrives).
+    /// EOS is emitted before start even when the track ends before its offset resolves
+    /// (a `FromStart` offset is only resolved when the first batch arrives), so no chunk
+    /// carries it.
     #[test]
     fn offset_from_start_eos_without_samples() {
         let (mut queue, mut input) = create_queue_with_audio_input(
@@ -1053,7 +1054,7 @@ mod required_input {
                 start_pts: ms(0),
                 end_pts: ms(20),
                 required: true,
-                samples: samples([("input_1", InputSamples::batches_eos(vec![]))]),
+                samples: samples([("input_1", InputSamples::batches(vec![]))]),
             },
         );
         assert!(queue.next_audio_batch().is_none());

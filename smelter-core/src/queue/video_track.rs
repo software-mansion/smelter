@@ -241,6 +241,9 @@ impl VideoQueueTrack {
 
     /// Drops frames that won't be used for processing. This function should only be called before
     /// queue start.
+    ///
+    /// No batch can deliver EOS before start, so the EOS event is emitted as soon as the track
+    /// ended and has no frames left to play.
     pub(super) fn drop_old_frames_before_start(&mut self) {
         if self.receiver.state() == ReceiverState::New {
             return;
@@ -250,7 +253,10 @@ impl VideoQueueTrack {
         if self.offset_from_start.is_none() {
             let now = self.queue_ctx.sync_point.timestamp_now();
             let offset = self.group_offset.get_or_init(now);
-            let _ = self.receiver.is_ready_for_pts(now - offset);
+            self.receiver.drop_before_pts(now - offset);
+        }
+        if self.receiver.state() == ReceiverState::Done {
+            self.event_eos_guard.emit();
         }
     }
 }
@@ -308,6 +314,20 @@ impl VideoInputReceiver {
             frame
         } else {
             self.buffer.front().cloned()
+        }
+    }
+
+    /// Drop frames older than `pts`. The last one is kept as the current frame, unless the
+    /// sender was dropped; after EOS it would not be shown anymore.
+    fn drop_before_pts(&mut self, pts: Timestamp) {
+        let pts = pts + FRAME_PTS_TOLERANCE;
+        self.prepare_for_pts(pts);
+        if self.disconnected
+            && self.buffer.len() == 1
+            && self.buffer.front().is_some_and(|frame| frame.pts <= pts)
+        {
+            self.buffer.pop_front();
+            self.maybe_transition_to_done();
         }
     }
 
