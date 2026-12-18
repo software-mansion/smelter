@@ -73,20 +73,12 @@ pub(crate) async fn create_new_whip_session(
     debug!("SDP answer: {}", answer.sdp);
 
     let weak_pear_connection = peer_connection.downgrade();
-    let track_group = inputs.get_mut_with(&input_ref, |input| {
-        // It will fail if there is already connected peer connection
+    // It will fail if there is already connected peer connection
+    inputs.get_mut_with(&input_ref, |input| {
         input.maybe_replace_session(WhipInputSession {
             peer_connection,
             session_id: session_id.clone(),
-        })?;
-
-        // Without the abort, groups from reconnects would pile up before queue start or while the
-        // input is paused, and queueing blocks once there are too many. Done under the same lock
-        // as the session change, so concurrent requests can't abort the group of a newer session.
-        let track_group = queue_input
-            .queue_new_independent_track_group(QueueTrackGroupOffset::Pts(Timestamp::ZERO));
-        queue_input.abort_old_track_group();
-        Ok(track_group)
+        })
     })?;
 
     if let Some(peer_connection) = weak_pear_connection.upgrade() {
@@ -100,6 +92,12 @@ pub(crate) async fn create_new_whip_session(
             RtpJitterBufferMode::RealTime { desired_size },
             state.ctx.queue_ctx.sync_point,
         );
+
+        // Without the abort, groups from reconnects would pile up before queue start or while the
+        // input is paused, and queueing blocks once there are too many.
+        let track_group = queue_input
+            .queue_new_independent_track_group(QueueTrackGroupOffset::Pts(Timestamp::ZERO));
+        queue_input.abort_old_track_group();
 
         peer_connection.on_track(move |track_ctx| {
             let ctx = WhipTrackContext::new(track_ctx, &state, &buffer);
