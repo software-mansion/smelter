@@ -64,7 +64,10 @@ where
         match self.source.next() {
             Some(PipelineEvent::Data(RtpInputEvent::Packet(packet))) => {
                 self.ensure_depayloader(packet.packet.header.payload_type);
-                let depayloader = self.depayloader.as_mut()?;
+                let Some(depayloader) = self.depayloader.as_mut() else {
+                    // Unknown payload type. Packets with a known one can still follow.
+                    return Some(vec![]);
+                };
                 match depayloader.depayload(packet) {
                     Ok(events) => Some(events.into_iter().map(PipelineEvent::Data).collect()),
                     Err(err) => {
