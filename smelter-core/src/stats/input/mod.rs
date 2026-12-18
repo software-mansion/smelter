@@ -2,6 +2,7 @@ use tracing::error;
 
 pub(super) mod audio_mixer;
 pub(super) mod decklink;
+pub(super) mod encoded_data;
 pub(super) mod hls;
 pub(super) mod media;
 pub(super) mod moq_client;
@@ -19,11 +20,11 @@ use crate::{
     pipeline::utils::input_sync::TrackKind,
     stats::{
         input::audio_mixer::AudioMixerInputStatsState, input::decklink::DeckLinkInputState,
-        input::hls::HlsInputState, input::media::InputMediaStatsState,
-        input::moq_client::MoqClientInputState, input::mp4::Mp4InputState,
-        input::raw_data::RawDataInputState, input::rtmp::RtmpInputState, input::rtp::RtpInputState,
-        input::v4l2::V4l2InputState, input::whep::WhepInputState, input::whip::WhipInputState,
-        input_reports::InputStatsReport,
+        input::encoded_data::EncodedDataInputState, input::hls::HlsInputState,
+        input::media::InputMediaStatsState, input::moq_client::MoqClientInputState,
+        input::mp4::Mp4InputState, input::raw_data::RawDataInputState, input::rtmp::RtmpInputState,
+        input::rtp::RtpInputState, input::v4l2::V4l2InputState, input::whep::WhepInputState,
+        input::whip::WhipInputState, input_reports::InputStatsReport,
     },
 };
 
@@ -70,6 +71,7 @@ pub enum InputStatsState {
     V4l2(V4l2InputState),
     DeckLink(DeckLinkInputState),
     RawData(RawDataInputState),
+    EncodedData(EncodedDataInputState),
 }
 
 impl InputStatsState {
@@ -85,6 +87,9 @@ impl InputStatsState {
             InputProtocolKind::V4l2 => InputStatsState::V4l2(V4l2InputState),
             InputProtocolKind::DeckLink => InputStatsState::DeckLink(DeckLinkInputState),
             InputProtocolKind::RawDataChannel => InputStatsState::RawData(RawDataInputState),
+            InputProtocolKind::EncodedDataChannel => {
+                InputStatsState::EncodedData(EncodedDataInputState::new())
+            }
         }
     }
 
@@ -134,6 +139,7 @@ impl InputStatsState {
             InputStatsState::Rtmp(state) => Some(&mut state.media),
             InputStatsState::MoqClient(state) => Some(&mut state.media),
             InputStatsState::Mp4(state) => Some(&mut state.media),
+            InputStatsState::EncodedData(state) => Some(&mut state.media),
             InputStatsState::V4l2(_)
             | InputStatsState::DeckLink(_)
             | InputStatsState::RawData(_) => None,
@@ -149,6 +155,7 @@ impl InputStatsState {
             InputStatsState::Rtmp(state) => Some(&mut state.audio_mixer),
             InputStatsState::MoqClient(state) => Some(&mut state.audio_mixer),
             InputStatsState::Mp4(state) => Some(&mut state.audio_mixer),
+            InputStatsState::EncodedData(state) => Some(&mut state.audio_mixer),
             InputStatsState::V4l2(_)
             | InputStatsState::DeckLink(_)
             | InputStatsState::RawData(_) => None,
@@ -167,6 +174,7 @@ impl InputStatsState {
             InputStatsState::V4l2(state) => InputStatsReport::V4l2(state.report()),
             InputStatsState::DeckLink(state) => InputStatsReport::DeckLink(state.report()),
             InputStatsState::RawData(state) => InputStatsReport::RawData(state.report()),
+            InputStatsState::EncodedData(state) => InputStatsReport::EncodedData(state.report()),
         }
     }
 }

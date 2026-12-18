@@ -37,6 +37,7 @@ pub enum Input {
     #[cfg(feature = "decklink")]
     DeckLink(super::decklink::DeckLink),
     RawDataChannel,
+    EncodedDataChannel,
 }
 
 impl Input {
@@ -54,6 +55,7 @@ impl Input {
             #[cfg(feature = "decklink")]
             Input::DeckLink(_input) => InputProtocolKind::DeckLink,
             Input::RawDataChannel => InputProtocolKind::RawDataChannel,
+            Input::EncodedDataChannel => InputProtocolKind::EncodedDataChannel,
         }
     }
 

@@ -1696,6 +1696,17 @@ export type InputStatsReport =
     }
   | {
       type: "raw_data";
+    }
+  | {
+      type: "encoded_data";
+      /**
+       * Stats for the video track. `None` before any video arrives.
+       */
+      video?: EncodedDataInputVideoTrackStatsReport | null;
+      /**
+       * Stats for the audio track. `None` before any audio arrives.
+       */
+      audio?: EncodedDataInputAudioTrackStatsReport | null;
     };
 /**
  * State of the input playback in the audio mixer.
@@ -2726,6 +2737,36 @@ export interface Mp4InputVideoTrackStatsReport {
  * Stats report for the audio track in `MP4` input.
  */
 export interface Mp4InputAudioTrackStatsReport {
+  /**
+   * Bitrate of the media in the 1-second window, calculated from timestamps.
+   */
+  bitrate_1_second: number;
+  /**
+   * Bitrate of the media in the 1-minute window, calculated from timestamps.
+   */
+  bitrate_1_minute: number;
+  /**
+   * Stats for the audio mixer.
+   */
+  mixer: AudioMixerInputStatsReport;
+}
+/**
+ * Stats report for the video track in encoded data input.
+ */
+export interface EncodedDataInputVideoTrackStatsReport {
+  /**
+   * Bitrate of the media in the 1-second window, calculated from timestamps.
+   */
+  bitrate_1_second: number;
+  /**
+   * Bitrate of the media in the 1-minute window, calculated from timestamps.
+   */
+  bitrate_1_minute: number;
+}
+/**
+ * Stats report for the audio track in encoded data input.
+ */
+export interface EncodedDataInputAudioTrackStatsReport {
   /**
    * Bitrate of the media in the 1-second window, calculated from timestamps.
    */

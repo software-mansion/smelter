@@ -1832,6 +1832,83 @@
         ],
         "description": "Easing functions are used to interpolate between two values over time.\n\nCustom easing functions can be implemented with cubic Bézier. The control points are defined\nwith `points` field by providing four numerical values: `x1`, `y1`, `x2` and `y2`. The `x1` and\n`x2` values have to be in the range `[0; 1]`. The cubic Bézier result is clamped to the range\n`[0; 1]`. You can find example control point configurations at https://easings.net/."
       },
+      "EncodedDataInputAudioTrackStatsReport": {
+        "type": "object",
+        "description": "Stats report for the audio track in encoded data input.",
+        "required": [
+          "bitrate_1_second",
+          "bitrate_1_minute",
+          "mixer"
+        ],
+        "properties": {
+          "bitrate_1_second": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bitrate of the media in the 1-second window, calculated from timestamps.",
+            "minimum": 0
+          },
+          "bitrate_1_minute": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bitrate of the media in the 1-minute window, calculated from timestamps.",
+            "minimum": 0
+          },
+          "mixer": {
+            "$ref": "#/components/schemas/AudioMixerInputStatsReport",
+            "description": "Stats for the audio mixer."
+          }
+        }
+      },
+      "EncodedDataInputStatsReport": {
+        "type": "object",
+        "description": "Stats report for encoded data input.",
+        "properties": {
+          "video": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EncodedDataInputVideoTrackStatsReport",
+                "description": "Stats for the video track. `None` before any video arrives."
+              }
+            ]
+          },
+          "audio": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EncodedDataInputAudioTrackStatsReport",
+                "description": "Stats for the audio track. `None` before any audio arrives."
+              }
+            ]
+          }
+        }
+      },
+      "EncodedDataInputVideoTrackStatsReport": {
+        "type": "object",
+        "description": "Stats report for the video track in encoded data input.",
+        "required": [
+          "bitrate_1_second",
+          "bitrate_1_minute"
+        ],
+        "properties": {
+          "bitrate_1_second": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bitrate of the media in the 1-second window, calculated from timestamps.",
+            "minimum": 0
+          },
+          "bitrate_1_minute": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bitrate of the media in the 1-minute window, calculated from timestamps.",
+            "minimum": 0
+          }
+        }
+      },
       "FifoBufferStatsReport": {
         "type": "object",
         "description": "Stats report for a FIFO sync buffer.",
@@ -2774,6 +2851,27 @@
                 }
               }
             ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EncodedDataInputStatsReport"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "encoded_data"
+                    ]
+                  }
+                }
+              }
+            ]
           }
         ],
         "description": "Stats report for inputs."
@@ -2870,7 +2968,7 @@
       },
       "InputType": {
         "type": "string",
-        "description": "Same values as `type` in the register input request. `raw_data` is used for inputs\nregistered through the Rust API.",
+        "description": "Same values as `type` in the register input request. `encoded_data` and `raw_data` are\nused for inputs registered through the Rust API.",
         "enum": [
           "rtp_stream",
           "rtmp_server",
@@ -2881,6 +2979,7 @@
           "hls",
           "v4l2",
           "decklink",
+          "encoded_data",
           "raw_data"
         ]
       },

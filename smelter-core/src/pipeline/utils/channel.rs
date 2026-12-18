@@ -96,7 +96,6 @@ impl<T: TimedValue> Sender<T> {
     }
 
     /// Non-blocking send.
-    #[allow(dead_code)]
     pub fn try_send(&self, item: T) -> Result<(), TrySendError<T>> {
         let mut guard = self.shared.inner.lock().unwrap();
         if !guard.receiver_alive {

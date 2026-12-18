@@ -28,7 +28,7 @@ use crate::{
     graphics_context::{GraphicsContext, GraphicsContextOptions},
     pipeline::{
         RtmpPipelineState,
-        channel::{EncodedDataOutput, RawDataInput, RawDataOutput},
+        channel::{EncodedDataInput, EncodedDataOutput, RawDataInput, RawDataOutput},
         input::{PipelineInput, new_external_input, register_pipeline_input},
         output::{
             OutputSendPolicy, OutputState, PipelineOutputs, new_external_output,
@@ -112,6 +112,19 @@ impl Pipeline {
             input_id,
             InputProtocolKind::RawDataChannel,
             |ctx, input_id| RawDataInput::new_input(ctx, input_id, raw_input_options),
+        )
+    }
+
+    pub fn register_encoded_data_input(
+        pipeline: &Arc<Mutex<Self>>,
+        input_id: InputId,
+        encoded_input_options: EncodedDataInputOptions,
+    ) -> Result<EncodedDataInputSender, RegisterInputError> {
+        register_pipeline_input(
+            pipeline,
+            input_id,
+            InputProtocolKind::EncodedDataChannel,
+            |ctx, input_id| EncodedDataInput::new_input(ctx, input_id, encoded_input_options),
         )
     }
 

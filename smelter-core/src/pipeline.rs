@@ -19,7 +19,7 @@ use crate::{
 
 use crate::prelude::*;
 
-mod decoder;
+pub(crate) mod decoder;
 mod encoder;
 
 mod ffmpeg_utils;
