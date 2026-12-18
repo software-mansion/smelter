@@ -210,6 +210,9 @@ impl AudioQueueTrack {
 
     /// Drops samples that won't be used for processing. This function should only be called before
     /// queue start.
+    ///
+    /// No chunk can deliver EOS before start, so the EOS event is emitted as soon as the track
+    /// ended and has no samples left to play.
     pub(super) fn drop_old_samples_before_start(&mut self) {
         if self.receiver.state() == ReceiverState::New {
             return;
@@ -220,6 +223,9 @@ impl AudioQueueTrack {
             let now = self.queue_ctx.sync_point.timestamp_now();
             let offset = self.group_offset.get_or_init(now);
             let _ = self.receiver.pop_before_pts(now - offset);
+        }
+        if self.receiver.state() == ReceiverState::Done {
+            self.event_eos_guard.emit();
         }
     }
 }

@@ -152,7 +152,8 @@ mod required_input {
         assert_empty_video_batch(&queue.next_video_batch().unwrap(), ms(100), true);
     }
 
-    /// A stream that ends without delivering any frame carries a bare EOS.
+    /// A stream that ends before start without delivering any frame emits its EOS event before
+    /// start, so no batch carries it.
     #[test]
     fn offset_pts_eos_without_frames() {
         let (mut queue, mut input) =
@@ -168,7 +169,7 @@ mod required_input {
         sleep(Duration::from_millis(1));
         assert_video_batch_eq(
             &queue.next_video_batch().unwrap(),
-            &batch(ms(0), InputFrame::eos()),
+            &batch(ms(0), InputFrame::empty()),
         );
         assert!(queue.next_video_batch().is_none());
 
@@ -176,8 +177,9 @@ mod required_input {
         assert_empty_video_batch(&queue.next_video_batch().unwrap(), ms(20), true);
     }
 
-    /// EOS is delivered even when the track ends before its offset resolves
-    /// (a `FromStart` offset is only resolved when the first frame arrives).
+    /// EOS is emitted before start even when the track ends before its offset resolves
+    /// (a `FromStart` offset is only resolved when the first frame arrives), so no batch
+    /// carries it.
     #[test]
     fn offset_from_start_eos_without_frames() {
         let (mut queue, mut input) = create_queue_with_video_input(
@@ -194,7 +196,7 @@ mod required_input {
         sleep(Duration::from_millis(1));
         assert_video_batch_eq(
             &queue.next_video_batch().unwrap(),
-            &batch(ms(0), InputFrame::eos()),
+            &batch(ms(0), InputFrame::empty()),
         );
         assert!(queue.next_video_batch().is_none());
 

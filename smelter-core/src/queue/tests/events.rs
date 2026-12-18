@@ -152,16 +152,15 @@ mod required_input {
         sleep(OFFSET);
 
         // the track ends before the queue starts, without a single frame; the
-        // pre-start cleanup tick observes the closed track
+        // pre-start cleanup tick observes the closed track and emits EOS even
+        // though the offset never resolved
         input.end_video();
         sleep(Duration::from_millis(1));
-        queue.expect_events(&[input.video_delivered_event()]);
+        queue.expect_events(&[input.video_delivered_event(), input.video_eos_event()]);
 
-        // EOS is emitted with the first batch even though the offset never
-        // resolved and no frame was ever delivered
         queue.start();
         sleep(Duration::from_millis(1));
-        queue.expect_events(&[input.video_eos_event()]);
+        queue.expect_events(&[]);
     }
 
     //
@@ -969,16 +968,15 @@ mod required_audio_input {
         sleep(OFFSET);
 
         // the track ends before the queue starts, without a single batch; the
-        // pre-start cleanup tick observes the closed track
+        // pre-start cleanup tick observes the closed track and emits EOS even
+        // though the offset never resolved
         input.end_audio();
         sleep(Duration::from_millis(1));
-        queue.expect_events(&[input.audio_delivered_event()]);
+        queue.expect_events(&[input.audio_delivered_event(), input.audio_eos_event()]);
 
-        // EOS is emitted with the first chunk even though the offset never
-        // resolved and no samples were ever delivered
         queue.start();
         sleep(Duration::from_millis(1));
-        queue.expect_events(&[input.audio_eos_event()]);
+        queue.expect_events(&[]);
     }
 
     //
