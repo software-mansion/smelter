@@ -5,18 +5,21 @@ use wgpu::hal::vulkan::Api as VkApi;
 
 use crate::{
     EncodedOutputChunk, OutputFrame, VideoDecoderError, VideoEncoderError, VideoTexture,
-    WgpuInitError, WgpuTexturesDecoderH264,
+    WgpuInitError, WgpuTexturesDecoderH264, WgpuTexturesDecoderH265,
     backends::{
         WgpuBackend,
         vulkan::{
             AsyncVulkanEncoder, VulkanAdapter, VulkanBackend, VulkanDevice, VulkanDeviceInitError,
             VulkanEncoderError,
-            vulkan_decoder::{VulkanDecoderError, decoders_h264::VulkanWgpuTexturesDecoderH264},
+            vulkan_decoder::{
+                VulkanDecoderError, decoders_h264::VulkanWgpuTexturesDecoderH264,
+                decoders_h265::VulkanWgpuTexturesDecoderH265,
+            },
         },
     },
     device::{
-        DecoderParameters, EncoderParametersH264, EncoderParametersH265, VideoDeviceDescriptor,
-        WgpuVideoDeviceBackend,
+        DecoderParameters, DecoderParametersH265, EncoderParametersH264, EncoderParametersH265,
+        VideoDeviceDescriptor, WgpuVideoDeviceBackend,
     },
     global_registry::GlobalRegistry,
 };
@@ -30,6 +33,23 @@ impl WgpuVideoDeviceBackend for VulkanDevice {
         on_frame_callback: Box<dyn FnMut(OutputFrame<VideoTexture>) + Send>,
     ) -> Result<crate::WgpuTexturesDecoderH264, VideoDecoderError> {
         VulkanDevice::create_wgpu_textures_decoder_h264(
+            self,
+            wgpu_device,
+            wgpu_queue,
+            parameters,
+            on_frame_callback,
+        )
+        .map_err(Into::into)
+    }
+
+    fn create_wgpu_textures_decoder_h265(
+        self: Arc<Self>,
+        wgpu_device: wgpu::Device,
+        wgpu_queue: wgpu::Queue,
+        parameters: DecoderParametersH265,
+        on_frame_callback: Box<dyn FnMut(OutputFrame<VideoTexture>) + Send>,
+    ) -> Result<crate::WgpuTexturesDecoderH265, VideoDecoderError> {
+        VulkanDevice::create_wgpu_textures_decoder_h265(
             self,
             wgpu_device,
             wgpu_queue,
@@ -185,6 +205,27 @@ impl VulkanDevice {
         )?;
 
         Ok(WgpuTexturesDecoderH264 {
+            backend: Box::new(backend),
+        })
+    }
+
+    pub fn create_wgpu_textures_decoder_h265(
+        self: Arc<Self>,
+        wgpu_device: wgpu::Device,
+        wgpu_queue: wgpu::Queue,
+        parameters: DecoderParametersH265,
+        on_frame_callback: Box<dyn FnMut(OutputFrame<VideoTexture>) + Send>,
+    ) -> Result<WgpuTexturesDecoderH265, VulkanDecoderError> {
+        let backend = VulkanWgpuTexturesDecoderH265::new(
+            Arc::new(self.decoding_device_h265()?),
+            parameters,
+            wgpu_device,
+            wgpu_queue,
+            on_frame_callback,
+            self.waiter_thread.clone(),
+        )?;
+
+        Ok(WgpuTexturesDecoderH265 {
             backend: Box::new(backend),
         })
     }

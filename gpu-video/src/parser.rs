@@ -2,6 +2,8 @@ mod au_splitter;
 mod nalu_parser;
 mod nalu_splitter;
 
+pub mod h265;
+
 #[cfg(supported)]
 pub(crate) mod decoder_instructions;
 #[cfg(supported)]

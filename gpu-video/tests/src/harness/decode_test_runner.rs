@@ -1,19 +1,28 @@
 use std::{collections::VecDeque, fs::File, io::Read};
 
 use ffmpeg_next::codec::Id;
-use gpu_video::{VideoAdapterExt, parameters::DecoderParameters};
+use gpu_video::{
+    VideoAdapterExt,
+    parameters::{DecoderParameters, DecoderParametersH265},
+};
 
 use crate::{
     Nv12Frame, RunnableTestCase, TestCase, TestRun, TestRunStatus, frame_data_diff,
     gpu_video_dumps_dir_path,
-    harness::decoders::{Decoder, FfmpegDecoder, GvBytesDecoder, GvWgpuTexturesDecoder},
+    harness::decoders::{
+        Decoder, FfmpegDecoder, GvBytesDecoder, GvBytesDecoderH265, GvWgpuTexturesDecoder,
+        GvWgpuTexturesDecoderH265,
+    },
 };
 
 impl RunnableTestCase for TestCase<DecoderOptions> {
     fn supports_adapter(&self, adapter: &wgpu::Adapter) -> bool {
         adapter
             .video_adapter_info()
-            .is_some_and(|info| info.supports_decoding)
+            .is_some_and(|info| match self.options {
+                DecoderOptions::H264(_) => info.decode_capabilities.h264.is_some(),
+                DecoderOptions::H265(_) => info.decode_capabilities.h265.is_some(),
+            })
     }
 
     fn start<'a>(&'a self, device: &wgpu::Device, queue: &wgpu::Queue) -> Box<dyn TestRun + 'a> {
@@ -23,6 +32,15 @@ impl RunnableTestCase for TestCase<DecoderOptions> {
                 vec![
                     BufferedDecoder::from_decoder(GvBytesDecoder::new(device, params)),
                     BufferedDecoder::from_decoder(GvWgpuTexturesDecoder::new(
+                        device, queue, params,
+                    )),
+                ],
+            ),
+            DecoderOptions::H265(params) => (
+                BufferedDecoder::from_decoder(FfmpegDecoder::new(Id::HEVC)),
+                vec![
+                    BufferedDecoder::from_decoder(GvBytesDecoderH265::new(device, params)),
+                    BufferedDecoder::from_decoder(GvWgpuTexturesDecoderH265::new(
                         device, queue, params,
                     )),
                 ],
@@ -126,6 +144,7 @@ impl TestCase<DecoderOptions> {
 
 pub enum DecoderOptions {
     H264(DecoderParameters),
+    H265(DecoderParametersH265),
 }
 
 struct BufferedDecoder {

@@ -4,9 +4,10 @@ use std::sync::Arc;
 use crate::capabilities::{DecodeCapabilities, EncodeCapabilities};
 use crate::parameters::{EncoderPreset, EncoderUsage, ProfileH264, ProfileH265, RateControl};
 use crate::parser::h264::InputBytestreamFormatH264;
+use crate::parser::h265::InputBytestreamFormatH265;
 use crate::{
-    BytesDecoderH264, BytesEncoderH264, BytesEncoderH265, EncodedOutputChunk, OutputFrame,
-    RawFrameData, VideoDecoderError, VideoEncoderError,
+    BytesDecoderH264, BytesDecoderH265, BytesEncoderH264, BytesEncoderH265, EncodedOutputChunk,
+    OutputFrame, RawFrameData, VideoDecoderError, VideoEncoderError,
 };
 
 #[cfg(feature = "wgpu")]
@@ -94,6 +95,43 @@ impl Default for DecoderParameters {
     }
 }
 
+/// Parameters for H.265 (HEVC) decoder creation
+#[derive(Debug, Clone, Copy)]
+pub struct DecoderParametersH265 {
+    /// See [`CorruptedStateHandling`] for description of different handling approaches.
+    ///
+    /// **Defaults to [`CorruptedStateHandling::Strict`]**
+    pub corrupted_state_handling: CorruptedStateHandling,
+
+    /// See [`InputBytestreamFormatH265`] for description of the supported formats.
+    ///
+    /// **Defaults to [`InputBytestreamFormatH265::AnnexB`]**
+    pub bytestream_format: InputBytestreamFormatH265,
+
+    /// A hint indicating what kind of content the decoder is going to be used for.
+    pub usage_flags: crate::parameters::DecoderUsage,
+
+    /// Maximum number of decode submissions that can be in flight. When the limit is reached,
+    /// decoding blocks until the oldest submission finishes.
+    ///
+    /// If set to `0`, each decode operation blocks until the submission finishes, making the decoder
+    /// work synchronously.
+    ///
+    /// **Defaults to 3**
+    pub max_in_flight_submissions: u32,
+}
+
+impl Default for DecoderParametersH265 {
+    fn default() -> Self {
+        Self {
+            corrupted_state_handling: Default::default(),
+            bytestream_format: Default::default(),
+            usage_flags: Default::default(),
+            max_in_flight_submissions: 3,
+        }
+    }
+}
+
 /// Things the encoder needs to know about the video
 #[derive(Debug, Clone, Copy)]
 pub struct VideoParameters {
@@ -137,6 +175,27 @@ impl From<&h264_reader::nal::sps::SeqParameterSet> for ColorSpace {
     }
 }
 
+impl From<&crate::parser::h265::Sps> for ColorSpace {
+    fn from(sps: &crate::parser::h265::Sps) -> Self {
+        let Some(vui) = &sps.vui_parameters else {
+            return ColorSpace::Unspecified;
+        };
+        if !vui.video_signal_type_present_flag || !vui.colour_description_present_flag {
+            return ColorSpace::Unspecified;
+        }
+        match (
+            vui.colour_primaries,
+            vui.transfer_characteristics,
+            vui.matrix_coeffs,
+        ) {
+            (1, 1, 1) => ColorSpace::BT709,
+            (6, 6, 6) => ColorSpace::BT601Ntsc,
+            (5, 6, 5) => ColorSpace::BT601Pal,
+            _ => ColorSpace::Unspecified,
+        }
+    }
+}
+
 /// Whether the video signal uses the full or limited range of sample values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColorRange {
@@ -153,6 +212,22 @@ impl From<&h264_reader::nal::sps::SeqParameterSet> for ColorRange {
             .and_then(|v| v.video_signal_type.as_ref())
             .map(|vst| {
                 if vst.video_full_range_flag {
+                    ColorRange::Full
+                } else {
+                    ColorRange::Limited
+                }
+            })
+            .unwrap_or(ColorRange::Limited)
+    }
+}
+
+impl From<&crate::parser::h265::Sps> for ColorRange {
+    fn from(sps: &crate::parser::h265::Sps) -> Self {
+        sps.vui_parameters
+            .as_ref()
+            .filter(|v| v.video_signal_type_present_flag)
+            .map(|v| {
+                if v.video_full_range_flag {
                     ColorRange::Full
                 } else {
                     ColorRange::Limited
@@ -256,6 +331,12 @@ pub(crate) trait CoreVideoDeviceBackend: Send + Sync {
         parameters: DecoderParameters,
         on_frame_callback: Box<dyn FnMut(OutputFrame<RawFrameData>) + Send>,
     ) -> Result<BytesDecoderH264, VideoDecoderError>;
+
+    fn create_bytes_decoder_h265(
+        self: Arc<Self>,
+        parameters: DecoderParametersH265,
+        on_frame_callback: Box<dyn FnMut(OutputFrame<RawFrameData>) + Send>,
+    ) -> Result<BytesDecoderH265, VideoDecoderError>;
 
     fn create_bytes_encoder_h264(
         self: Arc<Self>,

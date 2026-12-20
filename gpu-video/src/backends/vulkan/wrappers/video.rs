@@ -89,6 +89,31 @@ impl VideoSessionParameters {
 
         Ok(())
     }
+
+    pub(crate) fn add_h265(
+        &self,
+        vps: &[vk::native::StdVideoH265VideoParameterSet],
+        sps: &[vk::native::StdVideoH265SequenceParameterSet],
+        pps: &[vk::native::StdVideoH265PictureParameterSet],
+        update_sequence_count: u32,
+    ) -> Result<(), VulkanCommonError> {
+        let mut parameters_add_info = vk::VideoDecodeH265SessionParametersAddInfoKHR::default()
+            .std_vp_ss(vps)
+            .std_sp_ss(sps)
+            .std_pp_ss(pps);
+
+        let update_info = vk::VideoSessionParametersUpdateInfoKHR::default()
+            .update_sequence_count(update_sequence_count)
+            .push_next(&mut parameters_add_info);
+
+        unsafe {
+            self.device
+                .video_queue_ext
+                .update_video_session_parameters_khr(self.parameters, &update_info)?
+        };
+
+        Ok(())
+    }
 }
 
 impl Drop for VideoSessionParameters {

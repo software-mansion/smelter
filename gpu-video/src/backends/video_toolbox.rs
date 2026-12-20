@@ -4,12 +4,13 @@ use std::{
 };
 
 use crate::{
-    BytesDecoderH264, EncodedOutputChunk, OutputFrame, RawFrameData,
+    BytesDecoderH264, BytesDecoderH265, EncodedOutputChunk, OutputFrame, RawFrameData,
     adapter::{DeviceType, VideoAdapterBackend, VideoAdapterInfo},
     backends::{
         CoreBackend,
         video_toolbox::{
             decoders_h264::VTDecoderH264,
+            decoders_h265::VTDecoderH265,
             encoder::{H264Codec, H265Codec, VTEncoder},
             error::{OSStatusError, OSStatusExt},
         },
@@ -24,6 +25,7 @@ use objc2_core_video as cv;
 mod caps;
 mod decoder;
 mod decoders_h264;
+mod decoders_h265;
 mod encoder;
 mod error;
 #[cfg(metal_interop)]
@@ -75,7 +77,8 @@ impl VideoAdapterBackend for VTAdapter {
         let decode_capabilities = caps::query_decode_capabilities();
         let encode_capabilities = caps::query_encode_capabilities();
 
-        let supports_decoding = decode_capabilities.h264.is_some();
+        let supports_decoding =
+            decode_capabilities.h264.is_some() || decode_capabilities.h265.is_some();
         let supports_encoding =
             encode_capabilities.h264.is_some() || encode_capabilities.h265.is_some();
 
@@ -120,6 +123,19 @@ impl CoreVideoDeviceBackend for VTDevice {
     ) -> Result<BytesDecoderH264, crate::VideoDecoderError> {
         Ok(BytesDecoderH264 {
             backend: Box::new(VTDecoderH264::new_bytes(parameters, on_frame_callback)),
+        })
+    }
+
+    fn create_bytes_decoder_h265(
+        self: Arc<Self>,
+        parameters: crate::device::DecoderParametersH265,
+        on_frame_callback: Box<dyn FnMut(OutputFrame<RawFrameData>) + Send>,
+    ) -> Result<BytesDecoderH265, crate::VideoDecoderError> {
+        if caps::query_decode_capabilities().h265.is_none() {
+            return Err(crate::VideoDecoderError::DecoderUnsupported);
+        }
+        Ok(BytesDecoderH265 {
+            backend: Box::new(VTDecoderH265::new_bytes(parameters, on_frame_callback)),
         })
     }
 

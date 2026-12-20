@@ -9,12 +9,14 @@ use objc2_metal::MTLDevice;
 
 use crate::{
     EncodedOutputChunk, OutputFrame, VideoTexture, WgpuTexturesDecoderH264,
+    WgpuTexturesDecoderH265,
     adapter::VideoAdapterInfo,
     backends::{
         WgpuBackend,
         video_toolbox::{
             VTBackend, VTDevice,
             decoders_h264::VTDecoderH264,
+            decoders_h265::VTDecoderH265,
             encoder::{H264Codec, H265Codec, VTEncoder},
             error::VTInitError,
             metal_interop::{
@@ -55,7 +57,8 @@ impl WgpuBackend for VTBackend {
             device_type: info.device_type.into(),
             vendor: info.vendor.to_string(),
             api_version: query_api_version(),
-            supports_decoding: decode_capabilities.h264.is_some(),
+            supports_decoding: decode_capabilities.h264.is_some()
+                || decode_capabilities.h265.is_some(),
             supports_encoding: encode_capabilities.h264.is_some()
                 || encode_capabilities.h265.is_some(),
             decode_capabilities,
@@ -98,6 +101,23 @@ impl WgpuVideoDeviceBackend for VTDevice {
         let backend = VTDecoderH264::new_wgpu_textures(wgpu_device, parameters, on_frame_callback)?;
 
         Ok(WgpuTexturesDecoderH264 {
+            backend: Box::new(backend),
+        })
+    }
+
+    fn create_wgpu_textures_decoder_h265(
+        self: Arc<Self>,
+        wgpu_device: wgpu::Device,
+        _wgpu_queue: wgpu::Queue,
+        parameters: crate::device::DecoderParametersH265,
+        on_frame_callback: Box<dyn FnMut(OutputFrame<VideoTexture>) + Send>,
+    ) -> Result<WgpuTexturesDecoderH265, crate::VideoDecoderError> {
+        if caps::query_decode_capabilities().h265.is_none() {
+            return Err(crate::VideoDecoderError::DecoderUnsupported);
+        }
+        let backend = VTDecoderH265::new_wgpu_textures(wgpu_device, parameters, on_frame_callback)?;
+
+        Ok(WgpuTexturesDecoderH265 {
             backend: Box::new(backend),
         })
     }

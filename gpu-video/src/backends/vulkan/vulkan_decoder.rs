@@ -8,9 +8,9 @@ use rustc_hash::FxHashMap;
 use session_resources::VideoSessionResources;
 
 use crate::{
-    ParserErrorH264, RawFrameData, ReferenceManagementError, VideoBackendError,
+    ParserErrorH264, ParserErrorH265, RawFrameData, ReferenceManagementError, VideoBackendError,
     backends::vulkan::{
-        VulkanCommonError,
+        VulkanCommonError, VulkanDevice,
         codec::h264::parameters::SeqParameterSetExt,
         vulkan_device::{DecodingDevice, queues::SubmitSync},
         wrappers::*,
@@ -26,6 +26,7 @@ use crate::{
 };
 
 pub mod decoders_h264;
+pub mod decoders_h265;
 mod session_resources;
 
 pub struct VulkanDecoder<'a> {
@@ -222,7 +223,7 @@ impl<'a> VulkanDecoder<'a> {
         buffer.upload_data(
             &decode_information.rbsp_bytes,
             size,
-            &video_session_resources.parameters.profile_info,
+            &video_session_resources.parameters.profile_info.profile_info,
         )?;
 
         // decode
@@ -521,191 +522,14 @@ impl<'a> VulkanDecoder<'a> {
         wgpu_queue: &wgpu::Queue,
         decode_output: &DecodeResult<DecodeSubmissionImageInfo>,
     ) -> Result<(wgpu::Texture, SemaphoreWaitValue), VulkanDecoderError> {
-        use wgpu::hal::vulkan::Api as VkApi;
-
-        let hal_device = unsafe { wgpu_device.as_hal::<VkApi>().unwrap() };
-
-        let copy_extent = vk::Extent3D {
-            width: decode_output.metadata.cropped_width,
-            height: decode_output.metadata.cropped_height,
-            depth: 1,
-        };
-
-        let queue_indices = [
-            self.decoding_device.queues.transfer.family_index as u32,
-            self.decoding_device.queues.wgpu.family_index as u32,
-        ];
-
-        let create_info = vk::ImageCreateInfo::default()
-            .flags(vk::ImageCreateFlags::MUTABLE_FORMAT)
-            .image_type(vk::ImageType::TYPE_2D)
-            .format(vk::Format::G8_B8R8_2PLANE_420_UNORM)
-            .extent(copy_extent)
-            .mip_levels(1)
-            .array_layers(1)
-            .samples(vk::SampleCountFlags::TYPE_1)
-            .tiling(vk::ImageTiling::OPTIMAL)
-            .usage(
-                vk::ImageUsageFlags::SAMPLED
-                    | vk::ImageUsageFlags::TRANSFER_DST
-                    | vk::ImageUsageFlags::TRANSFER_SRC,
-            )
-            .sharing_mode(vk::SharingMode::CONCURRENT)
-            .queue_family_indices(&queue_indices)
-            .initial_layout(vk::ImageLayout::UNDEFINED);
-
-        let image = Image::new(
-            self.decoding_device.allocator.clone(),
-            &create_info,
-            self.tracker.image_layout_tracker.clone(),
-            false,
-        )?;
-
-        let mut cmd_buffer = self.tracker.command_buffer_pools.transfer.begin_buffer()?;
-
-        decode_output.frame.image.transition_layout_single_layer(
-            &mut cmd_buffer,
-            vk::PipelineStageFlags2::NONE..vk::PipelineStageFlags2::COPY,
-            vk::AccessFlags2::NONE..vk::AccessFlags2::TRANSFER_READ,
-            vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-            decode_output.frame.layer,
-        )?;
-
-        image.transition_layout_single_layer(
-            &mut cmd_buffer,
-            vk::PipelineStageFlags2::NONE..vk::PipelineStageFlags2::COPY,
-            vk::AccessFlags2::NONE..vk::AccessFlags2::TRANSFER_WRITE,
-            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-            0,
-        )?;
-
-        let copy_info = [
-            vk::ImageCopy::default()
-                .src_subresource(vk::ImageSubresourceLayers {
-                    base_array_layer: decode_output.frame.layer,
-                    mip_level: 0,
-                    layer_count: 1,
-                    aspect_mask: vk::ImageAspectFlags::PLANE_0,
-                })
-                .src_offset(vk::Offset3D::default())
-                .dst_subresource(vk::ImageSubresourceLayers {
-                    base_array_layer: 0,
-                    mip_level: 0,
-                    layer_count: 1,
-                    aspect_mask: vk::ImageAspectFlags::PLANE_0,
-                })
-                .dst_offset(vk::Offset3D::default())
-                .extent(copy_extent),
-            vk::ImageCopy::default()
-                .src_subresource(vk::ImageSubresourceLayers {
-                    base_array_layer: decode_output.frame.layer,
-                    mip_level: 0,
-                    layer_count: 1,
-                    aspect_mask: vk::ImageAspectFlags::PLANE_1,
-                })
-                .src_offset(vk::Offset3D::default())
-                .dst_subresource(vk::ImageSubresourceLayers {
-                    base_array_layer: 0,
-                    mip_level: 0,
-                    layer_count: 1,
-                    aspect_mask: vk::ImageAspectFlags::PLANE_1,
-                })
-                .dst_offset(vk::Offset3D::default())
-                .extent(vk::Extent3D {
-                    width: copy_extent.width / 2,
-                    height: copy_extent.height / 2,
-                    ..copy_extent
-                }),
-        ];
-
-        unsafe {
-            self.decoding_device.vulkan_device.device.cmd_copy_image(
-                cmd_buffer.buffer(),
-                decode_output.frame.image.image,
-                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                *image,
-                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                &copy_info,
-            );
-        }
-
-        let semaphore_wait_value = self.decoding_device.queues.transfer.submit(
-            cmd_buffer.end()?,
-            &mut self.tracker.semaphore_tracker,
-            SubmitSync::WaitOnPrevious {
-                wait_stages: vk::PipelineStageFlags2::ALL_COMMANDS,
-                additional_wait: None,
-            },
-            vk::PipelineStageFlags2::ALL_COMMANDS,
-            DecoderTrackerWaitState::DownloadImageToBuffer,
-        )?;
-
-        let wait_semaphore = self
-            .wgpu_wait_semaphore
-            .get_or_insert_with(|| {
-                Arc::new(WgpuQueueWaitSemaphore::new(
-                    self.tracker.semaphore_tracker.semaphore.clone(),
-                    wgpu_queue.clone(),
-                ))
-            })
-            .clone();
-        wait_semaphore.add_wait(semaphore_wait_value, vk::PipelineStageFlags::ALL_COMMANDS);
-
-        let image = Arc::new(image);
-        let image_clone = image.clone();
-
-        let hal_texture = unsafe {
-            hal_device.texture_from_raw(
-                **image,
-                &wgpu::hal::TextureDescriptor {
-                    label: Some("vulkan video output texture"),
-                    usage: wgpu::TextureUses::RESOURCE
-                        | wgpu::TextureUses::COPY_DST
-                        | wgpu::TextureUses::COPY_SRC,
-                    memory_flags: wgpu::hal::MemoryFlags::empty(),
-                    size: wgpu::Extent3d {
-                        width: copy_extent.width,
-                        height: copy_extent.height,
-                        depth_or_array_layers: copy_extent.depth,
-                    },
-                    dimension: wgpu::TextureDimension::D2,
-                    sample_count: 1,
-                    view_formats: Vec::new(),
-                    format: wgpu::TextureFormat::NV12,
-                    mip_level_count: 1,
-                },
-                Some(Box::new(move || {
-                    drop(wait_semaphore);
-                    drop(image_clone);
-                })),
-                wgpu::hal::vulkan::TextureMemory::External,
-            )
-        };
-
-        let wgpu_texture = unsafe {
-            wgpu_device.create_texture_from_hal::<VkApi>(
-                hal_texture,
-                &wgpu::TextureDescriptor {
-                    label: Some("vulkan video output texture"),
-                    usage: wgpu::TextureUsages::COPY_DST
-                        | wgpu::TextureUsages::TEXTURE_BINDING
-                        | wgpu::TextureUsages::COPY_SRC,
-                    size: wgpu::Extent3d {
-                        width: copy_extent.width,
-                        height: copy_extent.height,
-                        depth_or_array_layers: copy_extent.depth,
-                    },
-                    dimension: wgpu::TextureDimension::D2,
-                    sample_count: 1,
-                    view_formats: &[],
-                    format: wgpu::TextureFormat::NV12,
-                    mip_level_count: 1,
-                },
-                wgpu::TextureUses::COPY_DST,
-            )
-        };
-
-        Ok((wgpu_texture, semaphore_wait_value))
+        copy_image_to_wgpu_texture_with(
+            &self.decoding_device.vulkan_device,
+            &mut self.tracker,
+            &mut self.wgpu_wait_semaphore,
+            wgpu_device,
+            wgpu_queue,
+            decode_output,
+        )
     }
 
     fn output_to_buffer(
@@ -786,85 +610,293 @@ impl<'a> VulkanDecoder<'a> {
         dimensions: vk::Extent3D,
         layer: u32,
     ) -> Result<(Buffer, SemaphoreWaitValue), VulkanDecoderError> {
-        let mut cmd_buffer = self.tracker.command_buffer_pools.transfer.begin_buffer()?;
-
-        image.transition_layout_single_layer(
-            &mut cmd_buffer,
-            vk::PipelineStageFlags2::NONE..vk::PipelineStageFlags2::COPY,
-            vk::AccessFlags2::NONE..vk::AccessFlags2::TRANSFER_READ,
-            vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+        copy_image_to_buffer_with(
+            &self.decoding_device.vulkan_device,
+            &mut self.tracker,
+            image,
+            dimensions,
             layer,
-        )?;
-
-        let y_plane_size = dimensions.width as u64 * dimensions.height as u64;
-
-        let dst_buffer = Buffer::new_transfer(
-            self.decoding_device.allocator.clone(),
-            y_plane_size * 3 / 2,
-            TransferDirection::GpuToMem,
-        )?;
-
-        let copy_info = [
-            vk::BufferImageCopy::default()
-                .image_subresource(vk::ImageSubresourceLayers {
-                    mip_level: 0,
-                    layer_count: 1,
-                    base_array_layer: layer,
-                    aspect_mask: vk::ImageAspectFlags::PLANE_0,
-                })
-                .image_offset(vk::Offset3D { x: 0, y: 0, z: 0 })
-                .image_extent(vk::Extent3D {
-                    width: dimensions.width,
-                    height: dimensions.height,
-                    depth: 1,
-                })
-                .buffer_offset(0)
-                .buffer_row_length(0)
-                .buffer_image_height(0),
-            vk::BufferImageCopy::default()
-                .image_subresource(vk::ImageSubresourceLayers {
-                    mip_level: 0,
-                    layer_count: 1,
-                    base_array_layer: layer,
-                    aspect_mask: vk::ImageAspectFlags::PLANE_1,
-                })
-                .image_offset(vk::Offset3D { x: 0, y: 0, z: 0 })
-                .image_extent(vk::Extent3D {
-                    width: dimensions.width / 2,
-                    height: dimensions.height / 2,
-                    depth: 1,
-                })
-                .buffer_offset(y_plane_size)
-                .buffer_row_length(0)
-                .buffer_image_height(0),
-        ];
-
-        unsafe {
-            self.decoding_device
-                .vulkan_device
-                .device
-                .cmd_copy_image_to_buffer(
-                    cmd_buffer.buffer(),
-                    **image,
-                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                    *dst_buffer,
-                    &copy_info,
-                )
-        };
-
-        let wait_value = self.decoding_device.queues.transfer.submit(
-            cmd_buffer.end()?,
-            &mut self.tracker.semaphore_tracker,
-            SubmitSync::WaitOnPrevious {
-                wait_stages: vk::PipelineStageFlags2::ALL_COMMANDS,
-                additional_wait: None,
-            },
-            vk::PipelineStageFlags2::ALL_COMMANDS,
-            DecoderTrackerWaitState::DownloadImageToBuffer,
-        )?;
-
-        Ok((dst_buffer, wait_value))
+        )
     }
+}
+
+pub(super) fn copy_image_to_buffer_with(
+    vulkan_device: &VulkanDevice,
+    tracker: &mut DecoderTracker,
+    image: &Image,
+    dimensions: vk::Extent3D,
+    layer: u32,
+) -> Result<(Buffer, SemaphoreWaitValue), VulkanDecoderError> {
+    let mut cmd_buffer = tracker.command_buffer_pools.transfer.begin_buffer()?;
+
+    image.transition_layout_single_layer(
+        &mut cmd_buffer,
+        vk::PipelineStageFlags2::NONE..vk::PipelineStageFlags2::COPY,
+        vk::AccessFlags2::NONE..vk::AccessFlags2::TRANSFER_READ,
+        vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+        layer,
+    )?;
+
+    let y_plane_size = dimensions.width as u64 * dimensions.height as u64;
+
+    let dst_buffer = Buffer::new_transfer(
+        vulkan_device.allocator.clone(),
+        y_plane_size * 3 / 2,
+        TransferDirection::GpuToMem,
+    )?;
+
+    let copy_info = [
+        vk::BufferImageCopy::default()
+            .image_subresource(vk::ImageSubresourceLayers {
+                mip_level: 0,
+                layer_count: 1,
+                base_array_layer: layer,
+                aspect_mask: vk::ImageAspectFlags::PLANE_0,
+            })
+            .image_offset(vk::Offset3D { x: 0, y: 0, z: 0 })
+            .image_extent(vk::Extent3D {
+                width: dimensions.width,
+                height: dimensions.height,
+                depth: 1,
+            })
+            .buffer_offset(0)
+            .buffer_row_length(0)
+            .buffer_image_height(0),
+        vk::BufferImageCopy::default()
+            .image_subresource(vk::ImageSubresourceLayers {
+                mip_level: 0,
+                layer_count: 1,
+                base_array_layer: layer,
+                aspect_mask: vk::ImageAspectFlags::PLANE_1,
+            })
+            .image_offset(vk::Offset3D { x: 0, y: 0, z: 0 })
+            .image_extent(vk::Extent3D {
+                width: dimensions.width / 2,
+                height: dimensions.height / 2,
+                depth: 1,
+            })
+            .buffer_offset(y_plane_size)
+            .buffer_row_length(0)
+            .buffer_image_height(0),
+    ];
+
+    unsafe {
+        vulkan_device.device.cmd_copy_image_to_buffer(
+            cmd_buffer.buffer(),
+            **image,
+            vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+            *dst_buffer,
+            &copy_info,
+        )
+    };
+
+    let wait_value = vulkan_device.queues.transfer.submit(
+        cmd_buffer.end()?,
+        &mut tracker.semaphore_tracker,
+        SubmitSync::WaitOnPrevious {
+            wait_stages: vk::PipelineStageFlags2::ALL_COMMANDS,
+            additional_wait: None,
+        },
+        vk::PipelineStageFlags2::ALL_COMMANDS,
+        DecoderTrackerWaitState::DownloadImageToBuffer,
+    )?;
+
+    Ok((dst_buffer, wait_value))
+}
+
+#[cfg(feature = "wgpu")]
+pub(super) fn copy_image_to_wgpu_texture_with(
+    vulkan_device: &VulkanDevice,
+    tracker: &mut DecoderTracker,
+    wgpu_wait_semaphore: &mut Option<Arc<WgpuQueueWaitSemaphore>>,
+    wgpu_device: &wgpu::Device,
+    wgpu_queue: &wgpu::Queue,
+    decode_output: &DecodeResult<DecodeSubmissionImageInfo>,
+) -> Result<(wgpu::Texture, SemaphoreWaitValue), VulkanDecoderError> {
+    use wgpu::hal::vulkan::Api as VkApi;
+
+    let hal_device = unsafe { wgpu_device.as_hal::<VkApi>().unwrap() };
+
+    let copy_extent = vk::Extent3D {
+        width: decode_output.metadata.cropped_width,
+        height: decode_output.metadata.cropped_height,
+        depth: 1,
+    };
+
+    let queue_indices = [
+        vulkan_device.queues.transfer.family_index as u32,
+        vulkan_device.queues.wgpu.family_index as u32,
+    ];
+
+    let create_info = vk::ImageCreateInfo::default()
+        .flags(vk::ImageCreateFlags::MUTABLE_FORMAT)
+        .image_type(vk::ImageType::TYPE_2D)
+        .format(vk::Format::G8_B8R8_2PLANE_420_UNORM)
+        .extent(copy_extent)
+        .mip_levels(1)
+        .array_layers(1)
+        .samples(vk::SampleCountFlags::TYPE_1)
+        .tiling(vk::ImageTiling::OPTIMAL)
+        .usage(
+            vk::ImageUsageFlags::SAMPLED
+                | vk::ImageUsageFlags::TRANSFER_DST
+                | vk::ImageUsageFlags::TRANSFER_SRC,
+        )
+        .sharing_mode(vk::SharingMode::CONCURRENT)
+        .queue_family_indices(&queue_indices)
+        .initial_layout(vk::ImageLayout::UNDEFINED);
+
+    let image = Image::new(
+        vulkan_device.allocator.clone(),
+        &create_info,
+        tracker.image_layout_tracker.clone(),
+        false,
+    )?;
+
+    let mut cmd_buffer = tracker.command_buffer_pools.transfer.begin_buffer()?;
+
+    decode_output.frame.image.transition_layout_single_layer(
+        &mut cmd_buffer,
+        vk::PipelineStageFlags2::NONE..vk::PipelineStageFlags2::COPY,
+        vk::AccessFlags2::NONE..vk::AccessFlags2::TRANSFER_READ,
+        vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+        decode_output.frame.layer,
+    )?;
+
+    image.transition_layout_single_layer(
+        &mut cmd_buffer,
+        vk::PipelineStageFlags2::NONE..vk::PipelineStageFlags2::COPY,
+        vk::AccessFlags2::NONE..vk::AccessFlags2::TRANSFER_WRITE,
+        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+        0,
+    )?;
+
+    let copy_info = [
+        vk::ImageCopy::default()
+            .src_subresource(vk::ImageSubresourceLayers {
+                base_array_layer: decode_output.frame.layer,
+                mip_level: 0,
+                layer_count: 1,
+                aspect_mask: vk::ImageAspectFlags::PLANE_0,
+            })
+            .src_offset(vk::Offset3D::default())
+            .dst_subresource(vk::ImageSubresourceLayers {
+                base_array_layer: 0,
+                mip_level: 0,
+                layer_count: 1,
+                aspect_mask: vk::ImageAspectFlags::PLANE_0,
+            })
+            .dst_offset(vk::Offset3D::default())
+            .extent(copy_extent),
+        vk::ImageCopy::default()
+            .src_subresource(vk::ImageSubresourceLayers {
+                base_array_layer: decode_output.frame.layer,
+                mip_level: 0,
+                layer_count: 1,
+                aspect_mask: vk::ImageAspectFlags::PLANE_1,
+            })
+            .src_offset(vk::Offset3D::default())
+            .dst_subresource(vk::ImageSubresourceLayers {
+                base_array_layer: 0,
+                mip_level: 0,
+                layer_count: 1,
+                aspect_mask: vk::ImageAspectFlags::PLANE_1,
+            })
+            .dst_offset(vk::Offset3D::default())
+            .extent(vk::Extent3D {
+                width: copy_extent.width / 2,
+                height: copy_extent.height / 2,
+                ..copy_extent
+            }),
+    ];
+
+    unsafe {
+        vulkan_device.device.cmd_copy_image(
+            cmd_buffer.buffer(),
+            decode_output.frame.image.image,
+            vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+            *image,
+            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+            &copy_info,
+        );
+    }
+
+    let semaphore_wait_value = vulkan_device.queues.transfer.submit(
+        cmd_buffer.end()?,
+        &mut tracker.semaphore_tracker,
+        SubmitSync::WaitOnPrevious {
+            wait_stages: vk::PipelineStageFlags2::ALL_COMMANDS,
+            additional_wait: None,
+        },
+        vk::PipelineStageFlags2::ALL_COMMANDS,
+        DecoderTrackerWaitState::DownloadImageToBuffer,
+    )?;
+
+    let wait_semaphore = wgpu_wait_semaphore
+        .get_or_insert_with(|| {
+            Arc::new(WgpuQueueWaitSemaphore::new(
+                tracker.semaphore_tracker.semaphore.clone(),
+                wgpu_queue.clone(),
+            ))
+        })
+        .clone();
+    wait_semaphore.add_wait(semaphore_wait_value, vk::PipelineStageFlags::ALL_COMMANDS);
+
+    let image = Arc::new(image);
+    let image_clone = image.clone();
+
+    let hal_texture = unsafe {
+        hal_device.texture_from_raw(
+            **image,
+            &wgpu::hal::TextureDescriptor {
+                label: Some("vulkan video output texture"),
+                usage: wgpu::TextureUses::RESOURCE
+                    | wgpu::TextureUses::COPY_DST
+                    | wgpu::TextureUses::COPY_SRC,
+                memory_flags: wgpu::hal::MemoryFlags::empty(),
+                size: wgpu::Extent3d {
+                    width: copy_extent.width,
+                    height: copy_extent.height,
+                    depth_or_array_layers: copy_extent.depth,
+                },
+                dimension: wgpu::TextureDimension::D2,
+                sample_count: 1,
+                view_formats: Vec::new(),
+                format: wgpu::TextureFormat::NV12,
+                mip_level_count: 1,
+            },
+            Some(Box::new(move || {
+                drop(wait_semaphore);
+                drop(image_clone);
+            })),
+            wgpu::hal::vulkan::TextureMemory::External,
+        )
+    };
+
+    let wgpu_texture = unsafe {
+        wgpu_device.create_texture_from_hal::<VkApi>(
+            hal_texture,
+            &wgpu::TextureDescriptor {
+                label: Some("vulkan video output texture"),
+                usage: wgpu::TextureUsages::COPY_DST
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                size: wgpu::Extent3d {
+                    width: copy_extent.width,
+                    height: copy_extent.height,
+                    depth_or_array_layers: copy_extent.depth,
+                },
+                dimension: wgpu::TextureDimension::D2,
+                sample_count: 1,
+                view_formats: &[],
+                format: wgpu::TextureFormat::NV12,
+                mip_level_count: 1,
+            },
+            wgpu::TextureUses::COPY_DST,
+        )
+    };
+
+    Ok((wgpu_texture, semaphore_wait_value))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -894,6 +926,9 @@ pub enum VulkanDecoderError {
     #[error("H264 parser error: {0}")]
     ParserError(#[from] ParserErrorH264),
 
+    #[error("H265 parser error: {0}")]
+    ParserErrorH265(#[from] ParserErrorH265),
+
     #[error("Reference management error: {0}")]
     ReferenceManagementError(#[from] ReferenceManagementError),
 
@@ -909,6 +944,7 @@ impl From<VulkanDecoderError> for VideoDecoderError {
                 VideoDecoderError::InvalidInputData(err_msg)
             }
             VulkanDecoderError::ParserError(err) => VideoDecoderError::ParserError(err),
+            VulkanDecoderError::ParserErrorH265(err) => VideoDecoderError::ParserErrorH265(err),
             VulkanDecoderError::ReferenceManagementError(err) => {
                 VideoDecoderError::ReferenceManagementError(err)
             }
@@ -949,8 +985,8 @@ impl TrackerKind for DecoderTrackerKind {
 
 #[derive(Clone)]
 pub(crate) struct DecoderCommandBufferPools {
-    decode: CommandBufferPool,
-    transfer: CommandBufferPool,
+    pub(super) decode: CommandBufferPool,
+    pub(super) transfer: CommandBufferPool,
 }
 
 impl CommandBufferPoolStorage for DecoderCommandBufferPools {
@@ -974,6 +1010,24 @@ pub(crate) struct InFlightDecodeResources {
     _dpb_image_with_view: Arc<ImageWithView>,
     _dst_image_with_view: Option<Arc<ImageWithView>>,
     input_buffer: Option<DecodeInputBuffer>,
+}
+
+impl InFlightDecodeResources {
+    pub(crate) fn new(
+        video_session: Arc<VideoSession>,
+        video_session_params: Arc<VideoSessionParameters>,
+        dpb_image_with_view: Arc<ImageWithView>,
+        dst_image_with_view: Option<Arc<ImageWithView>>,
+        input_buffer: DecodeInputBuffer,
+    ) -> Self {
+        Self {
+            _video_session: video_session,
+            _video_session_params: video_session_params,
+            _dpb_image_with_view: dpb_image_with_view,
+            _dst_image_with_view: dst_image_with_view,
+            input_buffer: Some(input_buffer),
+        }
+    }
 }
 
 impl Drop for InFlightDecodeResources {

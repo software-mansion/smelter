@@ -10,9 +10,9 @@ use ffmpeg_next::{
     media::Type,
 };
 use gpu_video::{
-    BytesDecoderH264, EncodedInputChunk, OutputFrame, RawFrameData, VideoDeviceExt, VideoTexture,
-    WgpuTexturesDecoderH264,
-    parameters::{ColorRange, ColorSpace, DecoderParameters},
+    BytesDecoderH264, BytesDecoderH265, EncodedInputChunk, OutputFrame, RawFrameData,
+    VideoDeviceExt, VideoTexture, WgpuTexturesDecoderH264, WgpuTexturesDecoderH265,
+    parameters::{ColorRange, ColorSpace, DecoderParameters, DecoderParametersH265},
 };
 
 use crate::Nv12Frame;
@@ -117,6 +117,114 @@ impl GvWgpuTexturesDecoder {
 impl Decoder for GvWgpuTexturesDecoder {
     fn decoder_name(&self) -> &'static str {
         "WgpuTexturesDecoderH264"
+    }
+
+    fn decode_bytes(&mut self, data: &[u8]) -> Vec<Nv12Frame> {
+        self.decoder
+            .decode(EncodedInputChunk { data, pts: None })
+            .unwrap();
+        self.drain()
+    }
+
+    fn flush_frames(&mut self) -> Vec<Nv12Frame> {
+        self.decoder.flush().unwrap();
+        self.drain()
+    }
+}
+
+pub(super) struct GvBytesDecoderH265 {
+    decoder: BytesDecoderH265,
+    frame_receiver: Receiver<OutputFrame<RawFrameData>>,
+}
+
+impl GvBytesDecoderH265 {
+    pub fn new(wgpu_device: &wgpu::Device, parameters: DecoderParametersH265) -> Self {
+        let (frame_sender, frame_receiver) = crossbeam_channel::unbounded();
+        let decoder = wgpu_device
+            .video()
+            .unwrap()
+            .create_bytes_decoder_h265(parameters, move |result| frame_sender.send(result).unwrap())
+            .unwrap();
+
+        Self {
+            decoder,
+            frame_receiver,
+        }
+    }
+
+    fn drain(&mut self) -> Vec<Nv12Frame> {
+        self.frame_receiver
+            .try_iter()
+            .map(|frame| Nv12Frame {
+                width: frame.data.width as usize,
+                height: frame.data.height as usize,
+                data: frame.data.frame,
+                color_space: frame.metadata.color_space,
+                color_range: frame.metadata.color_range,
+            })
+            .collect()
+    }
+}
+
+impl Decoder for GvBytesDecoderH265 {
+    fn decoder_name(&self) -> &'static str {
+        "BytesDecoderH265"
+    }
+
+    fn decode_bytes(&mut self, data: &[u8]) -> Vec<Nv12Frame> {
+        self.decoder
+            .decode(EncodedInputChunk { data, pts: None })
+            .unwrap();
+        self.drain()
+    }
+
+    fn flush_frames(&mut self) -> Vec<Nv12Frame> {
+        self.decoder.flush().unwrap();
+        self.drain()
+    }
+}
+
+pub(super) struct GvWgpuTexturesDecoderH265 {
+    decoder: WgpuTexturesDecoderH265,
+    frame_receiver: Receiver<OutputFrame<VideoTexture>>,
+    wgpu_device: wgpu::Device,
+    wgpu_queue: wgpu::Queue,
+}
+
+impl GvWgpuTexturesDecoderH265 {
+    pub fn new(
+        wgpu_device: &wgpu::Device,
+        wgpu_queue: &wgpu::Queue,
+        parameters: DecoderParametersH265,
+    ) -> Self {
+        let (frame_sender, frame_receiver) = crossbeam_channel::unbounded();
+        let decoder = wgpu_device
+            .video()
+            .unwrap()
+            .create_wgpu_textures_decoder_h265(wgpu_queue, parameters, move |frame| {
+                frame_sender.send(frame).unwrap()
+            })
+            .unwrap();
+
+        Self {
+            decoder,
+            frame_receiver,
+            wgpu_device: wgpu_device.clone(),
+            wgpu_queue: wgpu_queue.clone(),
+        }
+    }
+
+    fn drain(&mut self) -> Vec<Nv12Frame> {
+        self.frame_receiver
+            .try_iter()
+            .map(|frame| download_nv12_texture(&self.wgpu_device, &self.wgpu_queue, frame))
+            .collect()
+    }
+}
+
+impl Decoder for GvWgpuTexturesDecoderH265 {
+    fn decoder_name(&self) -> &'static str {
+        "WgpuTexturesDecoderH265"
     }
 
     fn decode_bytes(&mut self, data: &[u8]) -> Vec<Nv12Frame> {

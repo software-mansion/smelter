@@ -1,12 +1,13 @@
 pub mod parameters {
     pub use crate::adapter::VideoAdapterDescriptor;
     pub use crate::device::{
-        ColorRange, ColorSpace, CorruptedStateHandling, DecoderParameters, EncoderOutputParameters,
-        EncoderParametersH264, EncoderParametersH265, Rational, VideoDeviceDescriptor,
-        VideoParameters,
+        ColorRange, ColorSpace, CorruptedStateHandling, DecoderParameters, DecoderParametersH265,
+        EncoderOutputParameters, EncoderParametersH264, EncoderParametersH265, Rational,
+        VideoDeviceDescriptor, VideoParameters,
     };
     pub use crate::instance::VideoInstanceDescriptor;
     pub use crate::parser::h264::{AvccPrefixLength, InputBytestreamFormatH264};
+    pub use crate::parser::h265::InputBytestreamFormatH265;
 
     pub type EncoderOutputParametersH264 = crate::device::EncoderOutputParameters<ProfileH264>;
 
@@ -115,11 +116,12 @@ pub use wgpu_api::*;
 
 use crate::capabilities::{DecodeCapabilities, EncodeCapabilities};
 use crate::device::{
-    ColorRange, ColorSpace, DecoderParameters, EncoderOutputParameters, EncoderParametersH264,
-    EncoderParametersH265, VideoDeviceBackend,
+    ColorRange, ColorSpace, DecoderParameters, DecoderParametersH265, EncoderOutputParameters,
+    EncoderParametersH264, EncoderParametersH265, VideoDeviceBackend,
 };
 use crate::parameters::{ProfileH264, ProfileH265, RateControl};
 use crate::parser::h264::AccessUnit;
+use crate::parser::h265::AccessUnitH265;
 use std::sync::Arc;
 
 #[cfg(feature = "wgpu")]
@@ -131,14 +133,16 @@ pub use crate::{
 };
 
 pub use crate::adapter::VideoAdapter;
+pub use crate::decoders::{BytesDecoderH264, BytesDecoderH265, VideoDecoderError};
 #[cfg(feature = "wgpu")]
-pub use crate::decoders::WgpuTexturesDecoderH264;
-pub use crate::decoders::{BytesDecoderH264, VideoDecoderError};
+pub use crate::decoders::{WgpuTexturesDecoderH264, WgpuTexturesDecoderH265};
 pub use crate::encoders::{BytesEncoderH264, BytesEncoderH265, VideoEncoderError};
 #[cfg(feature = "wgpu")]
 pub use crate::encoders::{EncodeTexture, WgpuTexturesEncoderH264, WgpuTexturesEncoderH265};
 pub use crate::instance::VideoInstance;
-pub use crate::parser::{h264::ParserErrorH264, reference_manager::ReferenceManagementError};
+pub use crate::parser::{
+    h264::ParserErrorH264, h265::ParserErrorH265, reference_manager::ReferenceManagementError,
+};
 #[cfg(feature = "transcoder")]
 pub use crate::transcoder::{TranscodedChunk, VideoTranscoder, VideoTranscoderError};
 #[cfg(feature = "wgpu")]
@@ -207,6 +211,17 @@ impl VideoDevice {
             .create_bytes_decoder_h264(parameters, Box::new(on_frame))
     }
 
+    /// Creates an H.265 (HEVC) decoder that sends each decoded NV12 frame via callback.
+    pub fn create_bytes_decoder_h265(
+        &self,
+        parameters: DecoderParametersH265,
+        on_frame: impl FnMut(OutputFrame<RawFrameData>) + Send + 'static,
+    ) -> Result<BytesDecoderH265, VideoDecoderError> {
+        self.inner
+            .clone()
+            .create_bytes_decoder_h265(parameters, Box::new(on_frame))
+    }
+
     /// Creates an H.264 decoder that sends each decoded frame via callback.
     ///
     /// The `on_frame` callback receives each decoded frame as an [`OutputFrame`] struct,
@@ -232,6 +247,26 @@ impl VideoDevice {
         };
 
         self.inner.clone().create_wgpu_textures_decoder_h264(
+            wgpu_device,
+            wgpu_queue.clone(),
+            parameters,
+            Box::new(on_frame),
+        )
+    }
+
+    /// Creates an H.265 (HEVC) decoder that sends each decoded frame as an NV12 [`VideoTexture`].
+    #[cfg(feature = "wgpu")]
+    pub fn create_wgpu_textures_decoder_h265(
+        &self,
+        wgpu_queue: &wgpu::Queue,
+        parameters: DecoderParametersH265,
+        on_frame: impl FnMut(OutputFrame<VideoTexture>) + Send + 'static,
+    ) -> Result<WgpuTexturesDecoderH265, VideoDecoderError> {
+        let Some(wgpu_device) = self.wgpu_device.clone() else {
+            return Err(VideoDecoderError::VideoDeviceWithoutWgpu);
+        };
+
+        self.inner.clone().create_wgpu_textures_decoder_h265(
             wgpu_device,
             wgpu_queue.clone(),
             parameters,
@@ -460,6 +495,7 @@ pub struct EncodedInputChunk<'a> {
 }
 
 pub type DecoderEventH264<'a> = DecoderEvent<'a, AccessUnit>;
+pub type DecoderEventH265<'a> = DecoderEvent<'a, AccessUnitH265>;
 
 /// Represents all events that can be sent to the decoder
 #[non_exhaustive]

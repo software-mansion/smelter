@@ -175,56 +175,12 @@ impl VTDecoder {
             return Ok(());
         }
 
-        let video_decoder_specification = unsafe {
-            cf::CFDictionary::<cf::CFString, cf::CFType>::from_slices(
-                &[vt::kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder],
-                &[cf::kCFBooleanTrue.unwrap().as_ref()],
-            )
-        };
-
-        let pixel_format = match color_range {
-            ColorRange::Full => cv::kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
-            ColorRange::Limited => cv::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-        };
-
-        let destination_image_buffer_attributes = if self.metal_compatible_output {
-            unsafe {
-                cf::CFDictionary::<cf::CFString, cf::CFType>::from_slices(
-                    &[
-                        cv::kCVPixelBufferMetalCompatibilityKey,
-                        cv::kCVPixelBufferIOSurfacePropertiesKey,
-                        cv::kCVPixelBufferPixelFormatTypeKey,
-                    ],
-                    &[
-                        cf::kCFBooleanTrue.unwrap().as_ref(),
-                        cf::CFDictionary::<cf::CFType, cf::CFType>::from_slices(&[], &[]).as_ref(),
-                        cf::CFNumber::new_i32(pixel_format as i32).as_ref(),
-                    ],
-                )
-            }
-        } else {
-            unsafe {
-                cf::CFDictionary::<cf::CFString, cf::CFType>::from_slices(
-                    &[cv::kCVPixelBufferPixelFormatTypeKey],
-                    &[cf::CFNumber::new_i32(pixel_format as i32).as_ref()],
-                )
-            }
-        };
-
-        let session = unsafe {
-            allocate_retained(|ptr| {
-                vt::VTDecompressionSession::create(
-                    None,
-                    &format_description,
-                    Some(video_decoder_specification.as_ref()),
-                    Some(destination_image_buffer_attributes.as_ref()),
-                    null(),
-                    ptr,
-                )
-            })?
-        };
-
-        self.configure_session_usage(&session)?;
+        let session = create_decompression_session(
+            &format_description,
+            color_range,
+            self.metal_compatible_output,
+            self.usage,
+        )?;
 
         self.session = Some(Session {
             session,
@@ -235,26 +191,77 @@ impl VTDecoder {
 
         Ok(())
     }
+}
 
-    fn configure_session_usage(
-        &self,
-        session: &vt::VTDecompressionSession,
-    ) -> Result<(), OSStatusError> {
-        match self.usage {
-            DecoderUsage::Default | DecoderUsage::Streaming => return Ok(()),
-            DecoderUsage::Transcoding | DecoderUsage::Offline => {}
-        }
+pub(super) fn create_decompression_session(
+    format_description: &cm::CMFormatDescription,
+    color_range: ColorRange,
+    metal_compatible_output: bool,
+    usage: DecoderUsage,
+) -> Result<cf::CFRetained<vt::VTDecompressionSession>, OSStatusError> {
+    let video_decoder_specification = unsafe {
+        cf::CFDictionary::<cf::CFString, cf::CFType>::from_slices(
+            &[vt::kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder],
+            &[cf::kCFBooleanTrue.unwrap().as_ref()],
+        )
+    };
 
+    let pixel_format = match color_range {
+        ColorRange::Full => cv::kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+        ColorRange::Limited => cv::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+    };
+
+    let destination_image_buffer_attributes = if metal_compatible_output {
         unsafe {
+            cf::CFDictionary::<cf::CFString, cf::CFType>::from_slices(
+                &[
+                    cv::kCVPixelBufferMetalCompatibilityKey,
+                    cv::kCVPixelBufferIOSurfacePropertiesKey,
+                    cv::kCVPixelBufferPixelFormatTypeKey,
+                ],
+                &[
+                    cf::kCFBooleanTrue.unwrap().as_ref(),
+                    cf::CFDictionary::<cf::CFType, cf::CFType>::from_slices(&[], &[]).as_ref(),
+                    cf::CFNumber::new_i32(pixel_format as i32).as_ref(),
+                ],
+            )
+        }
+    } else {
+        unsafe {
+            cf::CFDictionary::<cf::CFString, cf::CFType>::from_slices(
+                &[cv::kCVPixelBufferPixelFormatTypeKey],
+                &[cf::CFNumber::new_i32(pixel_format as i32).as_ref()],
+            )
+        }
+    };
+
+    let session = unsafe {
+        allocate_retained(|ptr| {
+            vt::VTDecompressionSession::create(
+                None,
+                format_description,
+                Some(video_decoder_specification.as_ref()),
+                Some(destination_image_buffer_attributes.as_ref()),
+                null(),
+                ptr,
+            )
+        })?
+    };
+
+    match usage {
+        DecoderUsage::Default | DecoderUsage::Streaming => {}
+        DecoderUsage::Transcoding | DecoderUsage::Offline => unsafe {
             let realtime = cf::kCFBooleanFalse.unwrap();
             vt::VTSessionSetProperty(
                 session.as_ref(),
                 vt::kVTDecompressionPropertyKey_RealTime,
                 Some(realtime.as_ref()),
             )
-            .osstatus()
-        }
+            .osstatus()?;
+        },
     }
+
+    Ok(session)
 }
 
 pub(super) fn download_to_bytes(
@@ -283,9 +290,9 @@ fn decode_output_block(
     block2::RcBlock::new(on_output)
 }
 
-struct Session {
-    session: cf::CFRetained<vt::VTDecompressionSession>,
-    format_description: cf::CFRetained<cm::CMFormatDescription>,
+pub(super) struct Session {
+    pub(super) session: cf::CFRetained<vt::VTDecompressionSession>,
+    pub(super) format_description: cf::CFRetained<cm::CMFormatDescription>,
 }
 
 // Safety: Sessions are not marked in docs as thread-affine (required to be run on a specific
@@ -293,11 +300,11 @@ struct Session {
 unsafe impl Send for Session {}
 
 impl Session {
-    fn begin_au(&self) -> Result<cf::CFRetained<cm::CMBlockBuffer>, OSStatusError> {
+    pub(super) fn begin_au(&self) -> Result<cf::CFRetained<cm::CMBlockBuffer>, OSStatusError> {
         unsafe { allocate_retained(|ptr| cm::CMBlockBuffer::create_empty(None, 0, 0, ptr)) }
     }
 
-    fn append_slice(
+    pub(super) fn append_slice(
         &self,
         slice: Box<[u8]>,
         buffer: &cm::CMBlockBuffer,
@@ -333,7 +340,7 @@ impl Session {
         result
     }
 
-    fn submit(
+    pub(super) fn submit(
         &self,
         buffer: cf::CFRetained<cm::CMBlockBuffer>,
         metadata: DecodeResultMetadata,

@@ -20,7 +20,7 @@ The goal of this library is to provide easy access to hardware video coding. You
 |            | Decode | Encode |
 |:----------:|:------:|:------:|
 | H.264/AVC  | ✅      | ✅      |
-| H.265/HEVC | ❌      | ✅      |
+| H.265/HEVC | ✅      | ✅      |
 | AV1        | ❌      | 🚧     |
 
 - ✅ - should work, file issues if there are problems
@@ -177,6 +177,32 @@ async fn encode_video(
 ```
 
 Be sure to check out our examples. The lighter ones that show simpler API usage are located in the [`examples`](https://github.com/software-mansion/smelter/tree/master/gpu-video/examples) directory. More complex ones that demonstrate integrating gpu-video with GUI frameworks can be found in [gpu-video-examples](https://github.com/smelter-labs/gpu-video-examples).
+
+## H.265 / HEVC Decoding — TL;DR & Specification References
+
+### TL;DR
+
+- **Public API:** [`VideoDevice::create_bytes_decoder_h265`] (`BytesDecoderH265`, NV12 `Vec<u8>`) and [`VideoDevice::create_wgpu_textures_decoder_h265`] (`WgpuTexturesDecoderH265`, zero-copy NV12 `VideoTexture`) configured via [`DecoderParametersH265`].
+- **Bytestreams:** Annex B (`0x000001` / `0x00000001` start codes) and HVCC (1/2/4-byte length-prefixed NAL units via `InputBytestreamFormatH265::Hvcc`).
+- **HEVC Features Supported:**
+  - Main Profile (8-bit 4:2:0) with conformance cropping, color space & range extraction from VUI.
+  - Hierarchical **B-frames / B-pyramid** with display-order reordering via `FrameSorter` (`max_num_reorder_pics`).
+  - **Short-Term & Long-Term Reference Picture Sets (RPS)** including inter-RPS prediction (`inter_ref_pic_set_prediction_flag`) and SPS/slice LTRs.
+  - **Custom & default Scaling Lists** (4×4, 8×8, 16×16, 32×32 in up-right diagonal scan order) in SPS and PPS.
+  - **Multi-slice pictures** (independent and dependent slice segments with per-slice offsets) and tiles.
+  - **Open-GOP CRA & RASL** pictures (including `NoRaslOutputFlag` derivation and automatic RASL skipping on mid-stream joins) as well as dynamic resolution/parameter-set changes and `CorruptedStateHandling::{Strict, Tolerant}`.
+- **Hardware Backends:**
+  - **Vulkan Video** (Windows & Linux) via `VK_KHR_video_decode_h265`.
+  - **Apple VideoToolbox** (macOS / Apple Silicon) via `CMVideoFormatDescriptionCreateFromHEVCParameterSets` + `VTDecompressionSession`.
+
+### Specification References
+
+| Component | Reference |
+|:----------|:----------|
+| NAL headers, VPS / SPS / PPS, Scaling Lists, ST-RPS, VUI, Slice Headers | [ITU-T H.265 (HEVC)](https://www.itu.int/rec/T-REC-H.265) §7.3.1–§7.3.6, §7.4.8, Annex B & Annex E |
+| `NoRaslOutputFlag`, POC derivation (MSB wraparound), 5-list RPS & DPB eviction | [ITU-T H.265 (HEVC)](https://www.itu.int/rec/T-REC-H.265) §8.1.3, §8.3.1, §8.3.2 |
+| Vulkan Video H.265 Decode (`VkVideoDecodeH265PictureInfoKHR`, `StdVideoDecodeH265PictureInfo`, 3-byte start-code slice offsets) | [Khronos Vulkan Specification — `VK_KHR_video_decode_h265`](https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#VK_KHR_video_decode_h265) & `vk_video/vulkan_video_codec_h265std_decode.h` |
+| Apple VideoToolbox HEVC Format Description & Hardware Decompression | [Apple CoreMedia — `CMVideoFormatDescriptionCreateFromHEVCParameterSets`](https://developer.apple.com/documentation/coremedia/1489350-cmvideoformatdescriptioncreatefr) & [VideoToolbox `VTDecompressionSession`](https://developer.apple.com/documentation/videotoolbox/vtdecompressionsession) |
 
 ## Compatibility
 

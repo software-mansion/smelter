@@ -5,7 +5,6 @@ use vk_mem::Alloc;
 
 use crate::backends::vulkan::{
     VulkanCommonError, VulkanDeviceInitError,
-    codec::h264::parameters::H264DecodeProfileInfo,
     vulkan_decoder::VulkanDecoderError,
     vulkan_device::EncodingDevice,
     vulkan_encoder::VulkanEncoderError,
@@ -89,11 +88,11 @@ impl Drop for MemoryAllocation {
 pub(crate) struct DecodeInputBufferPool<'a> {
     freelist: Arc<Mutex<Vec<DecodeInputBuffer>>>,
     allocator: Arc<Allocator>,
-    profile: Arc<H264DecodeProfileInfo<'a>>,
+    profile: Arc<ProfileInfo<'a>>,
 }
 
 impl<'a> DecodeInputBufferPool<'a> {
-    pub(crate) fn new(allocator: Arc<Allocator>, profile: Arc<H264DecodeProfileInfo<'a>>) -> Self {
+    pub(crate) fn new(allocator: Arc<Allocator>, profile: Arc<ProfileInfo<'a>>) -> Self {
         Self {
             allocator,
             freelist: Arc::new(Mutex::new(Vec::new())),
@@ -124,7 +123,7 @@ pub(crate) struct DecodeInputBuffer {
 impl DecodeInputBuffer {
     pub(crate) fn new(
         allocator: Arc<Allocator>,
-        profile: &H264DecodeProfileInfo,
+        profile: &ProfileInfo,
         pool_freelist: Weak<Mutex<Vec<DecodeInputBuffer>>>,
     ) -> Result<Self, VulkanDecoderError> {
         const INITIAL_SIZE: u64 = 1024 * 1024; // 1MiB
@@ -143,7 +142,7 @@ impl DecodeInputBuffer {
         &mut self,
         data: &[u8],
         size: u64,
-        profile: &H264DecodeProfileInfo,
+        profile: &ProfileInfo,
     ) -> Result<(), VulkanDecoderError> {
         debug_assert!(data.len() as u64 <= size);
 
@@ -396,10 +395,10 @@ impl Buffer {
     pub(crate) fn new_decode(
         allocator: Arc<Allocator>,
         size: u64,
-        profile: &H264DecodeProfileInfo,
+        profile: &ProfileInfo,
     ) -> Result<Self, VulkanCommonError> {
         let mut profile_list_info = vk::VideoProfileListInfoKHR::default()
-            .profiles(std::slice::from_ref(&profile.profile_info.profile_info));
+            .profiles(std::slice::from_ref(&profile.profile_info));
 
         let buffer_create_info = vk::BufferCreateInfo::default()
             .size(size)

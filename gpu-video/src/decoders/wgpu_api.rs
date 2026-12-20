@@ -1,9 +1,19 @@
-use crate::{DecoderEvent, EncodedInputChunk, VideoDecoderError, parser::h264::AccessUnit};
+use crate::{
+    DecoderEvent, EncodedInputChunk, VideoDecoderError,
+    parser::{h264::AccessUnit, h265::AccessUnitH265},
+};
 
 pub(crate) trait WgpuVideoDecoderBackend: Send {
     fn process_event_textures(
         &mut self,
         event: DecoderEvent<'_, AccessUnit>,
+    ) -> Result<(), VideoDecoderError>;
+}
+
+pub(crate) trait WgpuVideoDecoderBackendH265: Send {
+    fn process_event_textures(
+        &mut self,
+        event: DecoderEvent<'_, AccessUnitH265>,
     ) -> Result<(), VideoDecoderError>;
 }
 
@@ -45,6 +55,28 @@ impl WgpuTexturesDecoderH264 {
     pub fn process_event(
         &mut self,
         event: DecoderEvent<'_, AccessUnit>,
+    ) -> Result<(), VideoDecoderError> {
+        self.backend.process_event_textures(event)
+    }
+}
+
+/// An H.265 (HEVC) decoder that outputs frames stored as NV12 [`VideoTexture`](crate::VideoTexture)s.
+pub struct WgpuTexturesDecoderH265 {
+    pub(crate) backend: Box<dyn WgpuVideoDecoderBackendH265>,
+}
+
+impl WgpuTexturesDecoderH265 {
+    pub fn decode(&mut self, frame: EncodedInputChunk<'_>) -> Result<(), VideoDecoderError> {
+        self.process_event(DecoderEvent::DecodeChunk(frame))
+    }
+
+    pub fn flush(&mut self) -> Result<(), VideoDecoderError> {
+        self.process_event(DecoderEvent::Flush)
+    }
+
+    pub fn process_event(
+        &mut self,
+        event: DecoderEvent<'_, AccessUnitH265>,
     ) -> Result<(), VideoDecoderError> {
         self.backend.process_event_textures(event)
     }
