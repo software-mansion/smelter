@@ -72,6 +72,7 @@ impl EventProcessorH265 {
             DecoderEvent::DecodeParsedFrame(au) => vec![au],
             DecoderEvent::SignalFrameEnd | DecoderEvent::Flush => self.parser.flush()?,
             DecoderEvent::SignalDataLoss => {
+                self.parser.reset_stream_buffers();
                 self.reference_ctx.mark_corrupted_state();
                 return Ok(Vec::new());
             }

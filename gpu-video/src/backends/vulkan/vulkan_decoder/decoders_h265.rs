@@ -227,6 +227,7 @@ impl SessionParamsH265<'_> {
         self.max_coded_extent.width >= next.max_coded_extent.width
             && self.max_coded_extent.height >= next.max_coded_extent.height
             && self.max_dpb_slots >= next.max_dpb_slots
+            && self.max_active_references >= next.max_active_references
             && self.profile_info == next.profile_info
     }
 }
@@ -770,7 +771,12 @@ impl<'a> VulkanDecoderH265Core<'a> {
         let color_space = ColorSpace::from(sps);
         let color_range = ColorRange::from(sps);
 
-        if reset_dpb {
+        if reset_dpb
+            || (decode_info.is_irap
+                && video_session_resources
+                    .parameters_scheduled_for_reset
+                    .is_some())
+        {
             video_session_resources.ensure_session(
                 &self.decoding_device,
                 self.tracker.command_buffer_pools.decode.begin_buffer()?,
@@ -796,6 +802,11 @@ impl<'a> VulkanDecoderH265Core<'a> {
             }
             slice_segment_offsets.push(bitstream.len() as u32);
             bitstream.extend_from_slice(slice);
+        }
+        if bitstream.is_empty() || slice_segment_offsets.is_empty() {
+            return Err(VulkanDecoderError::InvalidInputData(
+                "H.265 access unit contains no slice data".into(),
+            ));
         }
 
         let size = (bitstream.len() as u64).next_multiple_of(
@@ -2016,5 +2027,325 @@ mod tests {
         decoder.flush().expect("wgpu flush failed");
 
         assert_eq!(*count.lock().unwrap(), 10);
+    }
+
+    #[test]
+    fn gpu_h265_break_odd_crop_full_range_bt709_and_1080p() {
+        let Some(device) = create_h265_device(false) else {
+            return;
+        };
+        let Some(ffmpeg) = find_ffmpeg() else {
+            return;
+        };
+
+        // 1. 1920x1080 (non-multiple-of-16 height -> coded 1920x1088 with conformance crop!)
+        //    + BT.709 + Full range!
+        let (bs_1080p, ref_1080p) = generate_x265_and_reference(
+            &ffmpeg,
+            1920,
+            1080,
+            6,
+            &[
+                "-x265-params",
+                "bframes=2:b-pyramid=1:open-gop=0:range=full:colorprim=bt709:transfer=bt709:colormatrix=bt709",
+            ],
+        );
+        let dec_1080p =
+            decode_bitstream_on_gpu(&device, &bs_1080p, InputBytestreamFormatH265::AnnexB);
+        assert_frames_match_reference("1080p-crop-bt709-full", &dec_1080p, &ref_1080p, 1920, 1080);
+        assert_eq!(
+            dec_1080p[0].metadata.color_space,
+            crate::device::ColorSpace::BT709
+        );
+        assert_eq!(
+            dec_1080p[0].metadata.color_range,
+            crate::device::ColorRange::Full
+        );
+
+        // 2. 330x186 (neither width nor height divisible by 16!)
+        let (bs_odd, ref_odd) = generate_x265_and_reference(
+            &ffmpeg,
+            330,
+            186,
+            10,
+            &["-x265-params", "bframes=3:b-pyramid=1:open-gop=0"],
+        );
+        let dec_odd = decode_bitstream_on_gpu(&device, &bs_odd, InputBytestreamFormatH265::AnnexB);
+        assert_frames_match_reference("330x186-odd-crop", &dec_odd, &ref_odd, 330, 186);
+    }
+
+    #[test]
+    fn gpu_h265_break_1byte_chunks_deep_bpyramid_ctu16_and_custom_scaling_list() {
+        let Some(device) = create_h265_device(false) else {
+            return;
+        };
+        let Some(ffmpeg) = find_ffmpeg() else {
+            return;
+        };
+
+        // 1. Deep B-pyramid (bframes=6, ref=6, ctu=16, deblock=-2,-2, sao=0, amp=1)
+        //    fed 1 BYTE AT A TIME into the decoder!
+        let (bs_deep, ref_deep) = generate_x265_and_reference(
+            &ffmpeg,
+            320,
+            240,
+            24,
+            &[
+                "-x265-params",
+                "ctu=16:rc-lookahead=15:bframes=6:b-pyramid=1:ref=6:deblock=-2,-2:no-sao=1:amp=1:no-strong-intra-smoothing=1:open-gop=0",
+            ],
+        );
+
+        let frames: Arc<Mutex<Vec<OutputFrame<RawFrameData>>>> = Arc::new(Mutex::new(Vec::new()));
+        let frames_cb = frames.clone();
+        let mut decoder = device
+            .create_bytes_decoder_h265(
+                DecoderParametersH265::default(),
+                Box::new(move |f| frames_cb.lock().unwrap().push(f)),
+            )
+            .expect("create decoder");
+        for byte in bs_deep.chunks(1) {
+            decoder
+                .decode(EncodedInputChunk {
+                    data: byte,
+                    pts: None,
+                })
+                .expect("1-byte chunk decode failed");
+        }
+        decoder.flush().expect("flush failed");
+        drop(decoder);
+        let dec_deep = std::mem::take(&mut *frames.lock().unwrap());
+        assert_frames_match_reference("1byte-deep-bpyramid-ctu16", &dec_deep, &ref_deep, 320, 240);
+
+        // 2. Truly CUSTOM (non-default!) scaling list matrices with non-trivial values & DC coefs!
+        let sl_filename = format!("gpu_video_custom_scaling_{}.txt", std::process::id());
+        let sl_path = std::env::temp_dir().join(&sl_filename);
+        let m4_intra = "10,12,14,18,12,14,18,22,14,18,22,28,18,22,28,36";
+        let m4_inter = "14,16,18,22,16,18,22,26,18,22,26,32,22,26,32,42";
+        let m8_intra = "10,11,12,13,14,16,18,20,11,12,13,14,16,18,20,22,12,13,14,16,18,20,22,25,13,14,16,18,20,22,25,28,14,16,18,20,22,25,28,32,16,18,20,22,25,28,32,36,18,20,22,25,28,32,36,42,20,22,25,28,32,36,42,48";
+        let m8_inter = "12,13,14,15,16,18,20,22,13,14,15,16,18,20,22,24,14,15,16,18,20,22,24,27,15,16,18,20,22,24,27,30,16,18,20,22,24,27,30,34,18,20,22,24,27,30,34,38,20,22,24,27,30,34,38,44,22,24,27,30,34,38,44,50";
+        let sl_content = format!(
+            "INTRA4X4_LUMA\n{m4_intra}\n\
+             INTRA4X4_CHROMAU\n{m4_intra}\n\
+             INTRA4X4_CHROMAV\n{m4_intra}\n\
+             INTER4X4_LUMA\n{m4_inter}\n\
+             INTER4X4_CHROMAU\n{m4_inter}\n\
+             INTER4X4_CHROMAV\n{m4_inter}\n\
+             INTRA8X8_LUMA\n{m8_intra}\n\
+             INTRA8X8_CHROMAU\n{m8_intra}\n\
+             INTRA8X8_CHROMAV\n{m8_intra}\n\
+             INTER8X8_LUMA\n{m8_inter}\n\
+             INTER8X8_CHROMAU\n{m8_inter}\n\
+             INTER8X8_CHROMAV\n{m8_inter}\n\
+             INTRA16X16_LUMA\n{m8_intra}\nINTRA16X16_LUMA_DC\n19\n\
+             INTRA16X16_CHROMAU\n{m8_intra}\nINTRA16X16_CHROMAU_DC\n17\n\
+             INTRA16X16_CHROMAV\n{m8_intra}\nINTRA16X16_CHROMAV_DC\n17\n\
+             INTER16X16_LUMA\n{m8_inter}\nINTER16X16_LUMA_DC\n21\n\
+             INTER16X16_CHROMAU\n{m8_inter}\nINTER16X16_CHROMAU_DC\n18\n\
+             INTER16X16_CHROMAV\n{m8_inter}\nINTER16X16_CHROMAV_DC\n18\n\
+             INTRA32X32_LUMA\n{m8_intra}\nINTRA32X32_LUMA_DC\n23\n\
+             INTRA32X32_CHROMAU\n{m8_intra}\nINTRA32X32_CHROMAU_DC\n20\n\
+             INTRA32X32_CHROMAV\n{m8_intra}\nINTRA32X32_CHROMAV_DC\n20\n\
+             INTER32X32_LUMA\n{m8_inter}\nINTER32X32_LUMA_DC\n25\n\
+             INTER32X32_CHROMAU\n{m8_inter}\nINTER32X32_CHROMAU_DC\n22\n\
+             INTER32X32_CHROMAV\n{m8_inter}\nINTER32X32_CHROMAV_DC\n22\n"
+        );
+        std::fs::write(&sl_path, sl_content).unwrap();
+        // Escape ':' in Windows drive paths for libx265's colon-delimited option parser.
+        let escaped_sl = sl_path
+            .to_string_lossy()
+            .replace('\\', "/")
+            .replace(':', "\\:");
+        let x265_arg = format!("scaling-list={escaped_sl}:bframes=2:ref=3:open-gop=0");
+        let (bs_custom_sl, ref_custom_sl) =
+            generate_x265_and_reference(&ffmpeg, 320, 240, 12, &["-x265-params", &x265_arg]);
+        let _ = std::fs::remove_file(&sl_path);
+        let dec_custom_sl =
+            decode_bitstream_on_gpu(&device, &bs_custom_sl, InputBytestreamFormatH265::AnnexB);
+        assert_frames_match_reference(
+            "custom-scaling-lists",
+            &dec_custom_sl,
+            &ref_custom_sl,
+            320,
+            240,
+        );
+    }
+
+    #[test]
+    fn gpu_h265_break_rapid_resolution_dpb_escalation_and_packet_loss() {
+        let Some(device) = create_h265_device(false) else {
+            return;
+        };
+        let Some(ffmpeg) = find_ffmpeg() else {
+            return;
+        };
+
+        // Escalate resolution AND DPB slots across 4 back-to-back streams in ONE decoder:
+        // 320x240 (ref=1, bf=0) -> 1280x720 (ref=3, bf=2) -> 330x186 (ref=2, bf=1) -> 640x360 (ref=6, bf=5)!
+        let (bs1, ref1) = generate_x265_and_reference(
+            &ffmpeg,
+            320,
+            240,
+            6,
+            &["-x265-params", "bframes=0:ref=1:open-gop=0"],
+        );
+        let (bs2, ref2) = generate_x265_and_reference(
+            &ffmpeg,
+            1280,
+            720,
+            6,
+            &["-x265-params", "bframes=2:b-pyramid=1:ref=3:open-gop=0"],
+        );
+        let (bs3, ref3) = generate_x265_and_reference(
+            &ffmpeg,
+            330,
+            186,
+            6,
+            &["-x265-params", "bframes=1:ref=2:open-gop=0"],
+        );
+        let (bs4, ref4) = generate_x265_and_reference(
+            &ffmpeg,
+            640,
+            360,
+            12,
+            &[
+                "-x265-params",
+                "rc-lookahead=15:bframes=5:b-pyramid=1:ref=6:open-gop=0",
+            ],
+        );
+
+        let frames: Arc<Mutex<Vec<OutputFrame<RawFrameData>>>> = Arc::new(Mutex::new(Vec::new()));
+        let frames_cb = frames.clone();
+        let mut decoder = device
+            .create_bytes_decoder_h265(
+                DecoderParametersH265::default(),
+                Box::new(move |f| frames_cb.lock().unwrap().push(f)),
+            )
+            .expect("create decoder");
+
+        for bs in [&bs1, &bs2, &bs3, &bs4] {
+            decoder
+                .decode(EncodedInputChunk {
+                    data: bs,
+                    pts: None,
+                })
+                .expect("multi-stream decode failed");
+            decoder.flush().expect("flush failed");
+        }
+        drop(decoder);
+        let all = std::mem::take(&mut *frames.lock().unwrap());
+        let expected_total = ref1.len() + ref2.len() + ref3.len() + ref4.len();
+        assert_eq!(all.len(), expected_total);
+        let mut off = 0;
+        assert_frames_match_reference("esc-1", &all[off..off + ref1.len()], &ref1, 320, 240);
+        off += ref1.len();
+        assert_frames_match_reference("esc-2", &all[off..off + ref2.len()], &ref2, 1280, 720);
+        off += ref2.len();
+        assert_frames_match_reference("esc-3", &all[off..off + ref3.len()], &ref3, 330, 186);
+        off += ref3.len();
+        assert_frames_match_reference("esc-4", &all[off..off + ref4.len()], &ref4, 640, 360);
+
+        // Packet-loss & garbage recovery test (Strict mode):
+        // Feed garbage bytes + mid-GOP P-frames (without IDR), verify no panic,
+        // then SignalDataLoss + clean stream -> must recover pixel-accurately!
+        let mut parser = crate::parser::h265::ParserH265::default();
+        let mut aus = parser.parse(&bs4, None).unwrap();
+        aus.extend(parser.flush().unwrap());
+        let mut no_idr = Vec::new();
+        for nalu in &aus[0].0 {
+            if !matches!(nalu.parsed, crate::parser::h265::ParsedNaluH265::Slice(_)) {
+                no_idr.extend_from_slice(&nalu.raw_bytes);
+            }
+        }
+        for au in &aus[1..4] {
+            for nalu in &au.0 {
+                no_idr.extend_from_slice(&nalu.raw_bytes);
+            }
+        }
+
+        let rec_frames: Arc<Mutex<Vec<OutputFrame<RawFrameData>>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let rec_cb = rec_frames.clone();
+        let mut strict_dec = device
+            .create_bytes_decoder_h265(
+                DecoderParametersH265 {
+                    corrupted_state_handling: crate::device::CorruptedStateHandling::Strict,
+                    ..Default::default()
+                },
+                Box::new(move |f| rec_cb.lock().unwrap().push(f)),
+            )
+            .expect("create strict decoder");
+
+        // Starting on non-IDR in Strict mode must error cleanly (no panic).
+        let err = strict_dec.decode(EncodedInputChunk {
+            data: &no_idr,
+            pts: None,
+        });
+        assert!(err.is_err(), "Strict mode must reject starting on non-IDR");
+
+        // Garbage bytes must not panic.
+        let _ = strict_dec.decode(EncodedInputChunk {
+            data: &[0, 0, 0, 1, 0x02, 0x01, 0xff, 0xfe, 0xaa, 0x55],
+            pts: None,
+        });
+
+        // SignalDataLoss + clean stream must recover pixel-accurately!
+        strict_dec
+            .process_event(DecoderEvent::SignalDataLoss)
+            .expect("SignalDataLoss");
+        strict_dec
+            .decode(EncodedInputChunk {
+                data: &bs4,
+                pts: None,
+            })
+            .expect("recovery decode failed");
+        strict_dec.flush().expect("recovery flush failed");
+        drop(strict_dec);
+
+        let recovered = std::mem::take(&mut *rec_frames.lock().unwrap());
+        assert_frames_match_reference("strict-recovery", &recovered, &ref4, 640, 360);
+
+        // Tolerant mode: drop 2 frames mid-GOP, verify no crash/hang, then recover at next IDR!
+        let mut broken_stream = Vec::new();
+        for (idx, au) in aus.iter().enumerate() {
+            if idx == 2 || idx == 3 {
+                continue; // Drop frames mid-GOP!
+            }
+            for nalu in &au.0 {
+                broken_stream.extend_from_slice(&nalu.raw_bytes);
+            }
+        }
+        let tol_frames: Arc<Mutex<Vec<OutputFrame<RawFrameData>>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let tol_cb = tol_frames.clone();
+        let mut tol_dec = device
+            .create_bytes_decoder_h265(
+                DecoderParametersH265 {
+                    corrupted_state_handling: crate::device::CorruptedStateHandling::Tolerant,
+                    ..Default::default()
+                },
+                Box::new(move |f| tol_cb.lock().unwrap().push(f)),
+            )
+            .expect("create tolerant decoder");
+        tol_dec
+            .decode(EncodedInputChunk {
+                data: &broken_stream,
+                pts: None,
+            })
+            .expect("tolerant decode of dropped frames must not fail");
+        tol_dec.flush().expect("tolerant flush 1");
+        tol_frames.lock().unwrap().clear();
+
+        // Next clean IDR stream must decode pixel-accurately!
+        tol_dec
+            .decode(EncodedInputChunk {
+                data: &bs1,
+                pts: None,
+            })
+            .expect("tolerant post-loss IDR decode");
+        tol_dec.flush().expect("tolerant flush 2");
+        drop(tol_dec);
+        let tol_recovered = std::mem::take(&mut *tol_frames.lock().unwrap());
+        assert_frames_match_reference("tolerant-recovery", &tol_recovered, &ref1, 320, 240);
     }
 }

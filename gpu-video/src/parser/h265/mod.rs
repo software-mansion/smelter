@@ -86,6 +86,13 @@ impl ParserH265 {
         Ok(aus)
     }
 
+    /// Discards any partial NAL unit or access unit buffered from before a
+    /// data-loss boundary while preserving parsed SPS/PPS tables.
+    pub(crate) fn reset_stream_buffers(&mut self) {
+        let _ = self.nalu_splitter.flush();
+        let _ = self.au_splitter.flush();
+    }
+
     fn process_raw_nalus(
         &mut self,
         raw_nalus: Vec<(Vec<u8>, Option<u64>)>,
@@ -478,5 +485,168 @@ mod tests {
             // POC MSB wrapped by +16: lsb=1 -> POC=17!
             assert_eq!(decoded[4].pic_order_cnt, 17);
         }
+    }
+
+    #[test]
+    fn adversarial_truncation_and_fuzzing_never_panics() {
+        let mut valid_stream = Vec::new();
+        valid_stream.extend(build_synthetic_vps());
+        valid_stream.extend(build_synthetic_sps_with_ltr_and_inter_rps());
+        valid_stream.extend(build_synthetic_pps());
+        valid_stream.extend(build_idr_slice());
+        valid_stream.extend(build_p_slice(1, 0, true, Some((0, true, Some(0)))));
+
+        // 1. Truncate valid stream at every single byte boundary.
+        for cut in 0..=valid_stream.len() {
+            let mut p = ParserH265::default();
+            let _ = p.parse(&valid_stream[..cut], None);
+            let _ = p.flush();
+        }
+
+        // 2. Deterministic pseudo-random fuzzing across all NAL types (0..63),
+        //    both Annex B and HVCC.
+        let mut seed = 0x1234_5678_9abc_def0u64;
+        let mut next_u8 = || -> u8 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as u8
+        };
+
+        for iter in 0..400u32 {
+            let nal_type = (iter % 64) as u8;
+            let len = (next_u8() as usize) % 64;
+            let mut body = Vec::with_capacity(len);
+            for _ in 0..len {
+                body.push(next_u8());
+            }
+            let nalu = wrap_nalu(nal_type, &body);
+            let mut p = ParserH265::default();
+            // Feed valid VPS/SPS/PPS first on odd iterations so slice parser is exercised deeply.
+            if iter % 2 == 1 {
+                let _ = p.parse(&build_synthetic_vps(), None);
+                let _ = p.parse(&build_synthetic_sps_with_ltr_and_inter_rps(), None);
+                let _ = p.parse(&build_synthetic_pps(), None);
+            }
+            let _ = p.parse(&nalu, None);
+            let _ = p.flush();
+        }
+    }
+
+    #[test]
+    fn rejects_truncation_bypass_and_invalid_crop_and_scaling_overflow() {
+        // A. chroma_format_idc = 257 (truncates to 1 if cast to u8 before bounds check!)
+        let mut w = BitWriter::new();
+        w.write_bits(0, 4);
+        w.write_bits(0, 3);
+        w.write_bit(true);
+        write_ptl(&mut w);
+        w.write_ue(0); // sps_id
+        w.write_ue(257); // INVALID chroma_format_idc
+        w.write_ue(320);
+        w.write_ue(240);
+        w.write_bit(false);
+        w.write_ue(0);
+        w.write_ue(0);
+        w.write_ue(0);
+        assert!(
+            Sps::parse(&w.finish_rbsp()).is_err(),
+            "chroma_format_idc=257 must be rejected (no u8 truncation bypass)"
+        );
+
+        // B. log2_max_pic_order_cnt_lsb_minus4 = 256 (truncates to 0 if cast to u8 first!)
+        let mut w = BitWriter::new();
+        w.write_bits(0, 4);
+        w.write_bits(0, 3);
+        w.write_bit(true);
+        write_ptl(&mut w);
+        w.write_ue(0);
+        w.write_ue(1);
+        w.write_ue(320);
+        w.write_ue(240);
+        w.write_bit(false);
+        w.write_ue(0);
+        w.write_ue(0);
+        w.write_ue(256); // INVALID log2_max_pic_order_cnt_lsb_minus4
+        assert!(
+            Sps::parse(&w.finish_rbsp()).is_err(),
+            "log2_max_pic_order_cnt_lsb_minus4=256 must be rejected"
+        );
+
+        // C. Conformance window cropping >= coded dimensions -> pixel_dimensions would be 0!
+        let mut w = BitWriter::new();
+        w.write_bits(0, 4);
+        w.write_bits(0, 3);
+        w.write_bit(true);
+        write_ptl(&mut w);
+        w.write_ue(0);
+        w.write_ue(1); // 4:2:0 => sub_w=2, sub_h=2
+        w.write_ue(320);
+        w.write_ue(240);
+        w.write_bit(true); // conformance_window_flag
+        w.write_ue(100); // left
+        w.write_ue(100); // right => 2*(100+100)=400 >= 320!
+        w.write_ue(0);
+        w.write_ue(0);
+        w.write_ue(0);
+        w.write_ue(0);
+        w.write_ue(0);
+        w.write_bit(false);
+        w.write_ue(1);
+        w.write_ue(0);
+        w.write_ue(0);
+        w.write_ue(0);
+        w.write_ue(3);
+        w.write_ue(0);
+        w.write_ue(3);
+        w.write_ue(0);
+        w.write_ue(0);
+        w.write_bit(false);
+        w.write_bit(false);
+        w.write_bit(false);
+        w.write_bit(false);
+        w.write_ue(0);
+        w.write_bit(false);
+        w.write_bit(false);
+        w.write_bit(false);
+        w.write_bit(false);
+        w.write_bit(false);
+        assert!(
+            Sps::parse(&w.finish_rbsp()).is_err(),
+            "conformance crop >= coded dimensions must be rejected"
+        );
+
+        // D. Out-of-range scaling_list_delta_coef (-300, spec allows -128..=127)
+        let mut w = BitWriter::new();
+        w.write_bits(0, 4);
+        w.write_bits(0, 3);
+        w.write_bit(true);
+        write_ptl(&mut w);
+        w.write_ue(0);
+        w.write_ue(1);
+        w.write_ue(320);
+        w.write_ue(240);
+        w.write_bit(false);
+        w.write_ue(0);
+        w.write_ue(0);
+        w.write_ue(0);
+        w.write_bit(false);
+        w.write_ue(1);
+        w.write_ue(0);
+        w.write_ue(0);
+        w.write_ue(0);
+        w.write_ue(3);
+        w.write_ue(0);
+        w.write_ue(3);
+        w.write_ue(0);
+        w.write_ue(0);
+        w.write_bit(true); // scaling_list_enabled
+        w.write_bit(true); // sps_scaling_list_data_present
+        w.write_bit(true); // pred_mode_flag = 1 (explicit coefs for sizeId=0, matrixId=0)
+        w.write_se(-300); // INVALID delta_coef!
+        assert!(
+            Sps::parse(&w.finish_rbsp()).is_err(),
+            "scaling_list_delta_coef = -300 must be rejected"
+        );
     }
 }

@@ -409,7 +409,10 @@ fn parse_scaling_list_data(r: &mut BitReader<'_>) -> Result<ScalingListData, Par
                 let coef_num = 64usize.min(1usize << (4 + (size_id << 1)));
                 if size_id > 1 {
                     let dc_minus8 = r.read_se()?;
-                    let dc = dc_minus8 + 8;
+                    let dc = dc_minus8.checked_add(8).ok_or(ParseError::InvalidValue {
+                        field: "scaling_list_dc_coef_minus8",
+                        value: dc_minus8 as u64,
+                    })?;
                     if !(1..=255).contains(&dc) {
                         return Err(ParseError::InvalidValue {
                             field: "scaling_list_dc_coef_minus8",
@@ -425,7 +428,13 @@ fn parse_scaling_list_data(r: &mut BitReader<'_>) -> Result<ScalingListData, Par
                 }
                 for i in 0..coef_num {
                     let delta_coef = r.read_se()?;
-                    next_coef = (next_coef + delta_coef + 256) % 256;
+                    if !(-128..=127).contains(&delta_coef) {
+                        return Err(ParseError::InvalidValue {
+                            field: "scaling_list_delta_coef",
+                            value: delta_coef as u64,
+                        });
+                    }
+                    next_coef = (next_coef + delta_coef).rem_euclid(256);
                     let val = next_coef as u8;
                     match size_id {
                         0 => data.scaling_list_4x4[slot][i] = val,
@@ -1068,13 +1077,14 @@ impl Sps {
                 value: u64::from(sps_seq_parameter_set_id),
             });
         }
-        let chroma_format_idc = r.read_ue()? as u8;
-        if chroma_format_idc > 3 {
+        let chroma_format_idc_raw = r.read_ue()?;
+        if chroma_format_idc_raw > 3 {
             return Err(ParseError::InvalidValue {
                 field: "chroma_format_idc",
-                value: u64::from(chroma_format_idc),
+                value: u64::from(chroma_format_idc_raw),
             });
         }
+        let chroma_format_idc = chroma_format_idc_raw as u8;
         let separate_colour_plane_flag = if chroma_format_idc == 3 {
             r.read_bit()?
         } else {
@@ -1102,15 +1112,25 @@ impl Sps {
             (0, 0, 0, 0)
         };
 
-        let bit_depth_luma_minus8 = r.read_ue()? as u8;
-        let bit_depth_chroma_minus8 = r.read_ue()? as u8;
-        let log2_max_pic_order_cnt_lsb_minus4 = r.read_ue()? as u8;
-        if log2_max_pic_order_cnt_lsb_minus4 > 12 {
+        let bit_depth_luma_minus8_raw = r.read_ue()?;
+        let bit_depth_chroma_minus8_raw = r.read_ue()?;
+        if bit_depth_luma_minus8_raw > 8 || bit_depth_chroma_minus8_raw > 8 {
             return Err(ParseError::InvalidValue {
-                field: "log2_max_pic_order_cnt_lsb_minus4",
-                value: u64::from(log2_max_pic_order_cnt_lsb_minus4),
+                field: "bit_depth_minus8",
+                value: u64::from(bit_depth_luma_minus8_raw.max(bit_depth_chroma_minus8_raw)),
             });
         }
+        let bit_depth_luma_minus8 = bit_depth_luma_minus8_raw as u8;
+        let bit_depth_chroma_minus8 = bit_depth_chroma_minus8_raw as u8;
+
+        let log2_max_poc_lsb_raw = r.read_ue()?;
+        if log2_max_poc_lsb_raw > 12 {
+            return Err(ParseError::InvalidValue {
+                field: "log2_max_pic_order_cnt_lsb_minus4",
+                value: u64::from(log2_max_poc_lsb_raw),
+            });
+        }
+        let log2_max_pic_order_cnt_lsb_minus4 = log2_max_poc_lsb_raw as u8;
 
         let sps_sub_layer_ordering_info_present_flag = r.read_bit()?;
         let mut dec_pic_buf_mgr = DecPicBufMgr::default();
@@ -1120,8 +1140,16 @@ impl Sps {
             usize::from(sps_max_sub_layers_minus1)
         };
         for i in start..=usize::from(sps_max_sub_layers_minus1) {
-            dec_pic_buf_mgr.max_dec_pic_buffering_minus1[i] = r.read_ue()? as u8;
-            dec_pic_buf_mgr.max_num_reorder_pics[i] = r.read_ue()? as u8;
+            let max_buf = r.read_ue()?;
+            let max_reorder = r.read_ue()?;
+            if max_buf > 15 || max_reorder > max_buf {
+                return Err(ParseError::InvalidValue {
+                    field: "sps_max_dec_pic_buffering_minus1/reorder",
+                    value: u64::from(max_buf.max(max_reorder)),
+                });
+            }
+            dec_pic_buf_mgr.max_dec_pic_buffering_minus1[i] = max_buf as u8;
+            dec_pic_buf_mgr.max_num_reorder_pics[i] = max_reorder as u8;
             dec_pic_buf_mgr.max_latency_increase_plus1[i] = r.read_ue()?;
         }
 
@@ -1206,7 +1234,7 @@ impl Sps {
             None
         };
 
-        Ok(Self {
+        let sps = Self {
             sps_video_parameter_set_id,
             sps_max_sub_layers_minus1,
             sps_temporal_id_nesting_flag,
@@ -1250,7 +1278,17 @@ impl Sps {
             sps_temporal_mvp_enabled_flag,
             strong_intra_smoothing_enabled_flag,
             vui_parameters,
-        })
+        };
+
+        let (cropped_w, cropped_h) = sps.pixel_dimensions();
+        if cropped_w == 0 || cropped_h == 0 {
+            return Err(ParseError::InvalidValue {
+                field: "conformance_window",
+                value: 0,
+            });
+        }
+
+        Ok(sps)
     }
 
     pub fn ctb_size_y(&self) -> u32 {
