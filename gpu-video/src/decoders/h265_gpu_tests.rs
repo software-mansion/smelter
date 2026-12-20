@@ -289,7 +289,7 @@ fn assert_frames_match_reference(
 #[test]
 fn gpu_h265_encode_decode_roundtrip_and_dynamic_resolution() {
     let Some(device) = create_h265_device(false) else {
-        eprintln!("Skipping: no Vulkan H.265 decode device available");
+        eprintln!("Skipping: no H.265 decode device available");
         return;
     };
     if device.encode_capabilities().h265.is_none() {
@@ -408,7 +408,7 @@ fn gpu_h265_encode_decode_roundtrip_and_dynamic_resolution() {
 #[test]
 fn gpu_h265_decode_bframes_scaling_lists_multislice_cra_and_hvcc() {
     let Some(device) = create_h265_device(false) else {
-        eprintln!("Skipping: no Vulkan H.265 decode device available");
+        eprintln!("Skipping: no H.265 decode device available");
         return;
     };
     let Some(ffmpeg) = find_ffmpeg() else {
@@ -564,6 +564,7 @@ fn gpu_h265_decode_wgpu_textures() {
                     .is_some_and(|info| info.decode_capabilities.h265.is_some())
             })
     else {
+        eprintln!("Skipping: no wgpu adapter with H.265 decode support");
         return;
     };
     let (wgpu_device, wgpu_queue) = wgpu_adapter
@@ -608,9 +609,11 @@ fn gpu_h265_decode_wgpu_textures() {
 #[test]
 fn gpu_h265_break_odd_crop_full_range_bt709_and_1080p() {
     let Some(device) = create_h265_device(false) else {
+        eprintln!("Skipping: no H.265 decode device available");
         return;
     };
     let Some(ffmpeg) = find_ffmpeg() else {
+        eprintln!("Skipping: ffmpeg executable not found");
         return;
     };
 
@@ -652,9 +655,11 @@ fn gpu_h265_break_odd_crop_full_range_bt709_and_1080p() {
 #[test]
 fn gpu_h265_break_1byte_chunks_deep_bpyramid_ctu16_and_custom_scaling_list() {
     let Some(device) = create_h265_device(false) else {
+        eprintln!("Skipping: no H.265 decode device available");
         return;
     };
     let Some(ffmpeg) = find_ffmpeg() else {
+        eprintln!("Skipping: ffmpeg executable not found");
         return;
     };
 
@@ -749,9 +754,11 @@ fn gpu_h265_break_1byte_chunks_deep_bpyramid_ctu16_and_custom_scaling_list() {
 #[test]
 fn gpu_h265_break_rapid_resolution_dpb_escalation_and_packet_loss() {
     let Some(device) = create_h265_device(false) else {
+        eprintln!("Skipping: no H.265 decode device available");
         return;
     };
     let Some(ffmpeg) = find_ffmpeg() else {
+        eprintln!("Skipping: ffmpeg executable not found");
         return;
     };
 
