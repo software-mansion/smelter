@@ -1,7 +1,7 @@
 //! ITU-T H.265 (HEVC) NAL unit, VPS, SPS, PPS, scaling list, ST-RPS, VUI and
 //! slice segment header parsing.
 
-use super::bitreader::{BitReader, BitReaderError, nal_to_rbsp};
+use super::bitreader::{BitReader, BitReaderError, nal_to_rbsp, nal_to_rbsp_prefix};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParseError {
@@ -1572,6 +1572,12 @@ pub struct SliceHeader {
     pub long_term_refs: Vec<SliceLongTermRef>,
 }
 
+/// Upper bound for the RBSP size of the slice header fields parsed by
+/// [`SliceHeader::parse`]. The longest case (inline `st_ref_pic_set` with 16
+/// pictures plus 16 long-term references, every field at its 32-bit
+/// Exp-Golomb maximum) stays well below this, while slice data can be megabytes.
+const MAX_SLICE_HEADER_RBSP_BYTES: usize = 1024;
+
 fn ceil_log2(v: u32) -> u8 {
     if v <= 1 {
         0
@@ -1581,17 +1587,17 @@ fn ceil_log2(v: u32) -> u8 {
 }
 
 impl SliceHeader {
-    pub fn parse<FPps, FSps>(
+    pub fn parse<'p, FPps, FSps>(
         nal_header: NalUnitHeader,
         nal_payload: &[u8],
         get_pps: FPps,
         get_sps: FSps,
     ) -> Result<Self, ParseError>
     where
-        FPps: Fn(u8) -> Option<Pps>,
-        FSps: Fn(u8) -> Option<Sps>,
+        FPps: Fn(u8) -> Option<&'p Pps>,
+        FSps: Fn(u8) -> Option<&'p Sps>,
     {
-        let rbsp = nal_to_rbsp(nal_payload);
+        let rbsp = nal_to_rbsp_prefix(nal_payload, MAX_SLICE_HEADER_RBSP_BYTES);
         let mut r = BitReader::new(&rbsp);
 
         let first_slice_segment_in_pic_flag = r.read_bit()?;

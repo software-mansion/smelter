@@ -3,9 +3,20 @@
 /// Removes emulation prevention bytes (`0x00 0x00 0x03` -> `0x00 0x00`) from a
 /// NAL unit payload (after the 2-byte NAL header) to produce the RBSP byte stream.
 pub(crate) fn nal_to_rbsp(nal_payload: &[u8]) -> Vec<u8> {
-    let mut rbsp = Vec::with_capacity(nal_payload.len());
+    nal_to_rbsp_prefix(nal_payload, usize::MAX)
+}
+
+/// Like [`nal_to_rbsp`], but stops after `max_rbsp_bytes` output bytes.
+///
+/// Slice headers only need the first few hundred bytes of a slice NAL unit, so
+/// unescaping the whole (possibly multi-megabyte) slice data would be wasted work.
+pub(crate) fn nal_to_rbsp_prefix(nal_payload: &[u8], max_rbsp_bytes: usize) -> Vec<u8> {
+    let mut rbsp = Vec::with_capacity(nal_payload.len().min(max_rbsp_bytes));
     let mut zeros = 0u32;
     for &b in nal_payload {
+        if rbsp.len() >= max_rbsp_bytes {
+            break;
+        }
         if zeros >= 2 && b == 0x03 {
             zeros = 0;
             continue;
@@ -146,6 +157,13 @@ mod tests {
             nal_to_rbsp(&raw),
             [0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x03]
         );
+    }
+
+    #[test]
+    fn rbsp_prefix_stops_after_limit_and_still_unescapes() {
+        let raw = [0x00, 0x00, 0x03, 0x01, 0x02, 0x03, 0x04];
+        assert_eq!(nal_to_rbsp_prefix(&raw, 3), [0x00, 0x00, 0x01]);
+        assert_eq!(nal_to_rbsp_prefix(&raw, 100), nal_to_rbsp(&raw));
     }
 
     #[test]

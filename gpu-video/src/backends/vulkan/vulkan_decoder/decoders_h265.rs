@@ -59,11 +59,14 @@ use crate::decoders::WgpuVideoDecoderBackendH265;
 
 const STD_VIDEO_H265_NO_REFERENCE_PICTURE: u8 = 0xff;
 
+/// Each parameter set is kept next to its parsed form, so that the in-band
+/// repetitions many encoders send before every IRAP (or every access unit) can
+/// be recognised and do not rebuild `VkVideoSessionParametersKHR`.
 struct VideoSessionParametersManagerH265 {
     parameters: Arc<VideoSessionParameters>,
-    vps: HashMap<u8, VkH265VideoParameterSet>,
-    sps: HashMap<u8, VkH265SequenceParameterSet>,
-    pps: HashMap<(u8, u8), VkH265PictureParameterSet>,
+    vps: HashMap<u8, (Vps, VkH265VideoParameterSet)>,
+    sps: HashMap<u8, (Sps, VkH265SequenceParameterSet)>,
+    pps: HashMap<(u8, u8), ((Pps, u8), VkH265PictureParameterSet)>,
     device: Arc<crate::backends::vulkan::wrappers::Device>,
     session: vk::VideoSessionKHR,
     update_sequence_count: u32,
@@ -106,9 +109,9 @@ impl VideoSessionParametersManagerH265 {
         self.session = session;
         self.update_sequence_count = 0;
 
-        let vps = self.vps.values().map(|v| v.vps).collect();
-        let sps = self.sps.values().map(|s| s.sps).collect();
-        let pps = self.pps.values().map(|p| p.pps).collect();
+        let vps = self.vps.values().map(|(_, v)| v.vps).collect();
+        let sps = self.sps.values().map(|(_, s)| s.sps).collect();
+        let pps = self.pps.values().map(|(_, p)| p.pps).collect();
 
         self.parameters = Arc::new(VideoSessionParameters::new::<H265Codec>(
             self.device.clone(),
@@ -122,43 +125,47 @@ impl VideoSessionParametersManagerH265 {
 
     fn put_vps(&mut self, vps: &Vps) -> Result<(), VulkanDecoderError> {
         let key = vps.vps_video_parameter_set_id;
-        match self.vps.entry(key) {
-            std::collections::hash_map::Entry::Occupied(mut e) => {
-                e.insert(VkH265VideoParameterSet::from_parsed(vps));
-                self.recreate_parameters(vec![self.vps[&key].vps], Vec::new(), Vec::new())
-            }
-            std::collections::hash_map::Entry::Vacant(e) => {
-                e.insert(VkH265VideoParameterSet::from_parsed(vps));
-                self.add_parameters(&[self.vps[&key].vps], &[], &[])
-            }
+        if self.vps.get(&key).is_some_and(|(known, _)| known == vps) {
+            return Ok(());
+        }
+        let vk = VkH265VideoParameterSet::from_parsed(vps);
+        let raw = vk.vps;
+        if self.vps.insert(key, (vps.clone(), vk)).is_some() {
+            self.recreate_parameters(vec![raw], Vec::new(), Vec::new())
+        } else {
+            self.add_parameters(&[raw], &[], &[])
         }
     }
 
     fn put_sps(&mut self, sps: &Sps) -> Result<(), VulkanDecoderError> {
         let key = sps.sps_seq_parameter_set_id;
-        match self.sps.entry(key) {
-            std::collections::hash_map::Entry::Occupied(mut e) => {
-                e.insert(VkH265SequenceParameterSet::from_parsed(sps));
-                self.recreate_parameters(Vec::new(), vec![self.sps[&key].sps], Vec::new())
-            }
-            std::collections::hash_map::Entry::Vacant(e) => {
-                e.insert(VkH265SequenceParameterSet::from_parsed(sps));
-                self.add_parameters(&[], &[self.sps[&key].sps], &[])
-            }
+        if self.sps.get(&key).is_some_and(|(known, _)| known == sps) {
+            return Ok(());
+        }
+        let vk = VkH265SequenceParameterSet::from_parsed(sps);
+        let raw = vk.sps;
+        if self.sps.insert(key, (sps.clone(), vk)).is_some() {
+            self.recreate_parameters(Vec::new(), vec![raw], Vec::new())
+        } else {
+            self.add_parameters(&[], &[raw], &[])
         }
     }
 
     fn put_pps(&mut self, pps: &Pps, vps_id: u8) -> Result<(), VulkanDecoderError> {
         let key = (pps.pps_seq_parameter_set_id, pps.pps_pic_parameter_set_id);
-        match self.pps.entry(key) {
-            std::collections::hash_map::Entry::Occupied(mut e) => {
-                e.insert(VkH265PictureParameterSet::from_parsed(pps, vps_id));
-                self.recreate_parameters(Vec::new(), Vec::new(), vec![self.pps[&key].pps])
-            }
-            std::collections::hash_map::Entry::Vacant(e) => {
-                e.insert(VkH265PictureParameterSet::from_parsed(pps, vps_id));
-                self.add_parameters(&[], &[], &[self.pps[&key].pps])
-            }
+        if self
+            .pps
+            .get(&key)
+            .is_some_and(|((known, known_vps), _)| known == pps && *known_vps == vps_id)
+        {
+            return Ok(());
+        }
+        let vk = VkH265PictureParameterSet::from_parsed(pps, vps_id);
+        let raw = vk.pps;
+        if self.pps.insert(key, ((pps.clone(), vps_id), vk)).is_some() {
+            self.recreate_parameters(Vec::new(), Vec::new(), vec![raw])
+        } else {
+            self.add_parameters(&[], &[], &[raw])
         }
     }
 
@@ -374,6 +381,9 @@ impl<'a> VideoSessionResourcesH265<'a> {
         sps: Sps,
         usage_info: vk::VideoDecodeUsageInfoKHR<'a>,
     ) -> Result<(), VulkanDecoderError> {
+        if self.sps.get(&sps.sps_seq_parameter_set_id) == Some(&sps) {
+            return Ok(());
+        }
         let (max_dpb_slots, max_active_references) = sps_dpb_limits(&sps, decoding_device);
         let new_params = SessionParamsH265 {
             max_coded_extent: sps_coded_extent(&sps),
@@ -786,23 +796,19 @@ impl<'a> VulkanDecoderH265Core<'a> {
         }
 
         // Vulkan Video H.265 expects each slice segment at `slice_segment_offsets[i]`
-        // to begin with the 3-byte Annex B start code prefix `0x000001`.
-        let mut bitstream = Vec::with_capacity(decode_info.rbsp_bytes.len());
-        let mut slice_segment_offsets: Vec<u32> =
-            Vec::with_capacity(decode_info.slice_offsets.len());
-        for (idx, &start) in decode_info.slice_offsets.iter().enumerate() {
-            let end = decode_info
-                .slice_offsets
-                .get(idx + 1)
-                .copied()
-                .unwrap_or(decode_info.rbsp_bytes.len());
-            let mut slice = &decode_info.rbsp_bytes[start..end];
-            if slice.starts_with(&[0, 0, 0, 1]) {
-                slice = &slice[1..];
-            }
-            slice_segment_offsets.push(bitstream.len() as u32);
-            bitstream.extend_from_slice(slice);
-        }
+        // to begin with the 3-byte Annex B start code prefix `0x000001`. The parser
+        // emits 4-byte start codes, so the offset skips the leading zero byte, which
+        // then reads as a `trailing_zero_8bits` of the previous slice. This lets the
+        // access unit be uploaded as-is instead of being copied once more.
+        let bitstream = &decode_info.rbsp_bytes;
+        let slice_segment_offsets: Vec<u32> = decode_info
+            .slice_offsets
+            .iter()
+            .map(|&start| {
+                let skip = usize::from(bitstream[start..].starts_with(&[0, 0, 0, 1]));
+                (start + skip) as u32
+            })
+            .collect();
         if bitstream.is_empty() || slice_segment_offsets.is_empty() {
             return Err(VulkanDecoderError::InvalidInputData(
                 "H.265 access unit contains no slice data".into(),
@@ -818,7 +824,7 @@ impl<'a> VulkanDecoderH265Core<'a> {
 
         let mut buffer = video_session_resources.decode_buffer_pool.buffer()?;
         buffer.upload_data(
-            &bitstream,
+            bitstream,
             size,
             &video_session_resources.parameters.profile_info.profile_info,
         )?;

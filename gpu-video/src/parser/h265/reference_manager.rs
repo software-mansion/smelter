@@ -1,6 +1,8 @@
 //! ITU-T H.265 §8.3.1 (POC) and §8.3.2 (Reference Picture Set & DPB management)
 //! compiling parsed Access Units into backend-agnostic decoder instructions.
 
+use std::sync::Arc;
+
 use rustc_hash::FxHashMap;
 
 use crate::device::CorruptedStateHandling;
@@ -96,9 +98,10 @@ struct DpbEntry {
 }
 
 pub(crate) struct ReferenceContextH265 {
-    vps: FxHashMap<u8, Vps>,
-    sps: FxHashMap<u8, Sps>,
-    pps: FxHashMap<u8, Pps>,
+    // Shared, because every picture needs its active SPS/PPS while `self` is
+    // mutated; cloning an `Arc` avoids deep-copying RPS sets and scaling lists.
+    sps: FxHashMap<u8, Arc<Sps>>,
+    pps: FxHashMap<u8, Arc<Pps>>,
     dpb: Vec<DpbEntry>,
     next_ref_id: usize,
     prev_tid0_poc_lsb: i32,
@@ -112,7 +115,6 @@ pub(crate) struct ReferenceContextH265 {
 impl ReferenceContextH265 {
     pub(crate) fn new(corrupted_state_handling: CorruptedStateHandling) -> Self {
         Self {
-            vps: FxHashMap::default(),
             sps: FxHashMap::default(),
             pps: FxHashMap::default(),
             dpb: Vec::new(),
@@ -146,21 +148,22 @@ impl ReferenceContextH265 {
             for nalu in nalus {
                 match nalu.parsed {
                     ParsedNaluH265::Vps(vps) => {
-                        self.vps.insert(vps.vps_video_parameter_set_id, vps.clone());
                         instructions.push(DecoderInstructionH265::Vps {
                             vps,
                             raw_bytes: nalu.raw_bytes,
                         });
                     }
                     ParsedNaluH265::Sps(sps) => {
-                        self.sps.insert(sps.sps_seq_parameter_set_id, sps.clone());
+                        self.sps
+                            .insert(sps.sps_seq_parameter_set_id, Arc::new(sps.clone()));
                         instructions.push(DecoderInstructionH265::Sps {
                             sps,
                             raw_bytes: nalu.raw_bytes,
                         });
                     }
                     ParsedNaluH265::Pps(pps) => {
-                        self.pps.insert(pps.pps_pic_parameter_set_id, pps.clone());
+                        self.pps
+                            .insert(pps.pps_pic_parameter_set_id, Arc::new(pps.clone()));
                         instructions.push(DecoderInstructionH265::Pps {
                             pps,
                             raw_bytes: nalu.raw_bytes,

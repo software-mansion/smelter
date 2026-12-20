@@ -123,8 +123,8 @@ impl ParserH265 {
                     let slice = SliceHeader::parse(
                         header,
                         body,
-                        |id| self.pps.get(&id).cloned(),
-                        |id| self.sps.get(&id).cloned(),
+                        |id| self.pps.get(&id),
+                        |id| self.sps.get(&id),
                     )?;
                     ParsedNaluH265::Slice(slice)
                 }
