@@ -3,12 +3,11 @@ use std::sync::{Arc, Mutex};
 use ash::vk;
 
 use crate::backends::vulkan::{
-    codec::h264::parameters::H264DecodeProfileInfo,
+    VulkanDevice,
     vulkan_decoder::VulkanDecoderError,
-    vulkan_device::DecodingDevice,
     wrappers::{
         CodingImageBundle, DecodedPicturesBuffer, Image, ImageLayoutTracker, ImageWithView,
-        OpenCommandBuffer,
+        OpenCommandBuffer, ProfileInfo,
     },
 };
 
@@ -43,10 +42,11 @@ impl<'a> DecodingImages<'a> {
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
-        decoding_device: &DecodingDevice,
+        vulkan_device: &VulkanDevice,
+        decode_queue_family_index: usize,
         command_buffer: &mut OpenCommandBuffer,
         image_tracker: Arc<Mutex<ImageLayoutTracker>>,
-        profile: &H264DecodeProfileInfo,
+        profile: &ProfileInfo,
         dpb_format: &vk::VideoFormatPropertiesKHR<'a>,
         dst_format: &Option<vk::VideoFormatPropertiesKHR<'a>>,
         max_coded_extent: vk::Extent2D,
@@ -63,17 +63,14 @@ impl<'a> DecodingImages<'a> {
                     | vk::ImageUsageFlags::STORAGE)
         };
 
-        let queue_indices = [
-            additional_queue_index,
-            decoding_device.h264_decode_queues.family_index as u32,
-        ];
+        let queue_indices = [additional_queue_index, decode_queue_family_index as u32];
 
         let dpb = DecodedPicturesBuffer::new(
-            decoding_device,
+            vulkan_device,
             command_buffer,
             image_tracker.clone(),
             false,
-            &profile.profile_info.profile_info,
+            &profile.profile_info,
             dpb_image_usage,
             dpb_format,
             max_coded_extent,
@@ -93,14 +90,14 @@ impl<'a> DecodingImages<'a> {
                         | vk::ImageUsageFlags::TRANSFER_SRC
                         | vk::ImageUsageFlags::STORAGE);
                 CodingImageBundle::new(
-                    decoding_device,
+                    vulkan_device,
                     command_buffer,
                     image_tracker,
                     &dst_format,
                     max_coded_extent,
                     dst_image_usage,
                     false,
-                    &profile.profile_info.profile_info,
+                    &profile.profile_info,
                     1,
                     Some(&queue_indices),
                     vk::ImageLayout::VIDEO_DECODE_DST_KHR,

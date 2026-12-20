@@ -7,7 +7,9 @@ use crate::VideoTranscoderError;
 use crate::{
     VideoBackendError, VideoDecoderError, VideoDeviceInitError, VideoEncoderError,
     in_flight_tracker::{SubmissionWaitTimeout, SubmitError},
-    parser::{h264::ParserErrorH264, reference_manager::ReferenceManagementError},
+    parser::{
+        h264::ParserErrorH264, h265::ParserErrorH265, reference_manager::ReferenceManagementError,
+    },
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -273,6 +275,9 @@ pub enum VTDecoderError {
     #[error("H264 parser error: {0}")]
     ParserError(#[from] ParserErrorH264),
 
+    #[error("H265 parser error: {0}")]
+    ParserErrorH265(#[from] ParserErrorH265),
+
     #[error("Reference management error: {0}")]
     ReferenceManagementError(#[from] ReferenceManagementError),
 
@@ -292,6 +297,9 @@ impl From<VTDecoderError> for VideoDecoderError {
         match err {
             VTDecoderError::ParserError(h264_parser_error) => {
                 VideoDecoderError::ParserError(h264_parser_error)
+            }
+            VTDecoderError::ParserErrorH265(h265_parser_error) => {
+                VideoDecoderError::ParserErrorH265(h265_parser_error)
             }
             VTDecoderError::ReferenceManagementError(reference_management_error) => {
                 VideoDecoderError::ReferenceManagementError(reference_management_error)

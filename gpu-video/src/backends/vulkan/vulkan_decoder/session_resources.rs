@@ -21,7 +21,7 @@ use crate::backends::vulkan::{
     },
 };
 
-mod images;
+pub(super) mod images;
 mod parameters;
 
 pub(super) struct VideoSessionResources<'a> {
@@ -137,8 +137,10 @@ impl<'a> VideoSessionResources<'a> {
             None
         };
 
-        let decode_buffer_pool =
-            DecodeInputBufferPool::new(decoding_device.allocator.clone(), profile_info.clone());
+        let decode_buffer_pool = DecodeInputBufferPool::new(
+            decoding_device.allocator.clone(),
+            profile_info.profile_info.clone(),
+        );
 
         let parameters = SessionParams {
             max_coded_extent,
@@ -256,7 +258,7 @@ impl<'a> VideoSessionResources<'a> {
             };
             self.decode_buffer_pool = DecodeInputBufferPool::new(
                 decoding_device.allocator.clone(),
-                params.profile_info.clone(),
+                params.profile_info.profile_info.clone(),
             );
         }
 
@@ -327,9 +329,10 @@ impl<'a> VideoSessionResources<'a> {
 
         let decoding_images = DecodingImages::new(
             decoding_device,
+            decoding_device.h264_decode_queues.family_index,
             &mut decode_buffer,
             tracker.image_layout_tracker.clone(),
-            profile,
+            &profile.profile_info,
             &dpb_format,
             &dst_format,
             max_coded_extent,

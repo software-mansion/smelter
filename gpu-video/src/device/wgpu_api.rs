@@ -3,7 +3,9 @@ use std::sync::Arc;
 use crate::{
     EncodedOutputChunk, OutputFrame, VideoDecoderError, VideoEncoderError, VideoTexture,
     backends::{WgpuBackend, backend_from_wgpu},
-    device::{DecoderParameters, EncoderParametersH264, EncoderParametersH265},
+    device::{
+        DecoderParameters, DecoderParametersH265, EncoderParametersH264, EncoderParametersH265,
+    },
     global_registry::{GlobalRegistry, RegistryError},
 };
 
@@ -35,6 +37,14 @@ pub(crate) trait WgpuVideoDeviceBackend: Send + Sync {
         parameters: DecoderParameters,
         on_frame_callback: Box<dyn FnMut(OutputFrame<VideoTexture>) + Send>,
     ) -> Result<crate::WgpuTexturesDecoderH264, VideoDecoderError>;
+
+    fn create_wgpu_textures_decoder_h265(
+        self: Arc<Self>,
+        wgpu_device: wgpu::Device,
+        wgpu_queue: wgpu::Queue,
+        parameters: DecoderParametersH265,
+        on_frame_callback: Box<dyn FnMut(OutputFrame<VideoTexture>) + Send>,
+    ) -> Result<crate::WgpuTexturesDecoderH265, VideoDecoderError>;
 
     fn create_wgpu_textures_encoder_h264(
         self: Arc<Self>,

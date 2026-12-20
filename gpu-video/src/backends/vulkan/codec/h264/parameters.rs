@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use ash::vk;
 use h264_reader::nal::sps::{FrameMbsFlags, SeqParameterSet};
 
@@ -699,7 +701,7 @@ impl VkH264PictureParameterSet {
 }
 
 pub(crate) struct H264DecodeProfileInfo<'a> {
-    pub(crate) profile_info: ProfileInfo<'a>,
+    pub(crate) profile_info: Arc<ProfileInfo<'a>>,
     pub(crate) profile_idc: vk::native::StdVideoH264ProfileIdc,
     pub(crate) picture_layout: vk::VideoDecodeH264PictureLayoutFlagsKHR,
 }
@@ -783,10 +785,10 @@ impl<'a> H264DecodeProfileInfo<'a> {
             .chroma_bit_depth(chroma_bit_depth);
 
         Ok(Self {
-            profile_info: ProfileInfo::new(
+            profile_info: Arc::new(ProfileInfo::new(
                 profile_info,
                 vec![h264_profile_info, decode_usage_info],
-            ),
+            )),
             profile_idc,
             picture_layout,
         })

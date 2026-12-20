@@ -31,7 +31,7 @@ pub enum ReferenceManagementError {
 }
 
 #[derive(Debug, Default, Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct ReferenceId(usize);
+pub(crate) struct ReferenceId(pub(crate) usize);
 
 #[derive(Debug, Default)]
 #[allow(non_snake_case)]
