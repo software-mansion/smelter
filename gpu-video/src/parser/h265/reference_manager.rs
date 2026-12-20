@@ -20,27 +20,39 @@ pub(crate) struct ReferencePictureInfoH265 {
 #[derive(Debug, Clone)]
 pub(crate) struct DecodeInformationH265 {
     pub(crate) rbsp_bytes: Vec<u8>,
+    #[cfg_attr(video_toolbox, expect(dead_code))]
     pub(crate) slice_offsets: Vec<usize>,
+    #[cfg_attr(video_toolbox, expect(dead_code))]
     pub(crate) vps_id: u8,
     pub(crate) sps_id: u8,
+    #[cfg_attr(video_toolbox, expect(dead_code))]
     pub(crate) pps_id: u8,
     pub(crate) pic_order_cnt: i32,
     pub(crate) is_irap: bool,
+    #[cfg_attr(video_toolbox, expect(dead_code))]
     pub(crate) is_idr: bool,
+    #[cfg_attr(video_toolbox, expect(dead_code))]
     pub(crate) is_reference: bool,
     pub(crate) pic_output_flag: bool,
+    #[cfg_attr(video_toolbox, expect(dead_code))]
     pub(crate) short_term_ref_pic_set_sps_flag: bool,
+    #[cfg_attr(video_toolbox, expect(dead_code))]
     pub(crate) num_bits_for_st_ref_pic_set_in_slice: u16,
+    #[cfg_attr(video_toolbox, expect(dead_code))]
     pub(crate) num_delta_pocs_of_ref_rps_idx: u8,
     pub(crate) max_num_reorder_frames: u64,
     pub(crate) pts: Option<u64>,
     /// All active DPB reference pictures kept for this picture (all 5 RPS sets).
+    #[cfg_attr(all(video_toolbox, not(test)), expect(dead_code))]
     pub(crate) active_references: Vec<ReferencePictureInfoH265>,
     /// `ReferenceId`s belonging to `RefPicSetStCurrBefore` (max 8 entries).
+    #[cfg_attr(all(video_toolbox, not(test)), expect(dead_code))]
     pub(crate) ref_pic_set_st_curr_before: Vec<ReferenceId>,
     /// `ReferenceId`s belonging to `RefPicSetStCurrAfter` (max 8 entries).
+    #[cfg_attr(video_toolbox, expect(dead_code))]
     pub(crate) ref_pic_set_st_curr_after: Vec<ReferenceId>,
     /// `ReferenceId`s belonging to `RefPicSetLtCurr` (max 8 entries).
+    #[cfg_attr(all(video_toolbox, not(test)), expect(dead_code))]
     pub(crate) ref_pic_set_lt_curr: Vec<ReferenceId>,
 }
 
