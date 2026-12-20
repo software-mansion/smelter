@@ -20,6 +20,10 @@ use crate::{
 
 #[cfg(feature = "wgpu")]
 mod wgpu_api;
+
+#[cfg(all(test, supported))]
+mod h265_gpu_tests;
+
 #[cfg(feature = "wgpu")]
 pub use wgpu_api::*;
 
