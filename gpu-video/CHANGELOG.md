@@ -5,6 +5,7 @@
 ### 🐛 Bug fixes
 - Fix Vulkan H.264 decoding dropping pictures on NVIDIA Blackwell GPUs when stale bytes followed the last slice in the bitstream buffer ([#2357](https://github.com/software-mansion/smelter/pull/2357) by @michael-dm)
 - Fix bytestreams produced by Vulkan H.264 encoder not being decodable on NVIDIA Blackwell ([#2363](https://github.com/software-mansion/smelter/pull/2363) by @noituri)
+- Fix Vulkan H.264 encoder writing an out-of-range `frame_num` with IDR periods longer than 65536 ([#2397](https://github.com/software-mansion/smelter/pull/2397) by @glamberson)
 
 ## [v0.5.0](https://github.com/software-mansion/smelter/releases/tag/gpu-video%2Fv0.5.0)
 
