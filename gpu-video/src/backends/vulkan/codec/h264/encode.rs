@@ -20,7 +20,7 @@ use crate::{
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct H264EncodingCounters {
-    frame_num: u32,
+    frame_num: u16,
     pic_order_cnt: u8,
     idr_pic_id: u16,
 }
@@ -175,7 +175,7 @@ impl EncodeCodec for H264Codec {
                 _bitfield_1: vk::native::StdVideoEncodeH264ReferenceInfoFlags::new_bitfield_1(0, 0),
             },
             primary_pic_type: primary_pic_type(is_idr),
-            FrameNum: counters.frame_num,
+            FrameNum: u32::from(counters.frame_num),
             PicOrderCnt: counters.pic_order_cnt as i32,
             long_term_pic_num: 0,
             long_term_frame_idx: 0,
@@ -206,7 +206,7 @@ impl EncodeCodec for H264Codec {
             pic_parameter_set_id: 0,
             idr_pic_id: counters.idr_pic_id,
             primary_pic_type: primary_pic_type(is_idr),
-            frame_num: counters.frame_num,
+            frame_num: u32::from(counters.frame_num),
             PicOrderCnt: counters.pic_order_cnt as i32,
             temporal_id: 0,
             reserved1: [0; 3],
@@ -232,6 +232,8 @@ impl EncodeCodec for H264Codec {
 
     type EncodingCounters = H264EncodingCounters;
     fn advance_counters(counters: &mut Self::EncodingCounters, is_idr: bool) {
+        // frame_num has log2_max_frame_num bits in the bitstream, 16 at most, and has to wrap there.
+        // A shorter IDR period gets fewer bits, and resets the counter before it can pass them.
         counters.frame_num = counters.frame_num.wrapping_add(1);
         counters.pic_order_cnt = counters.pic_order_cnt.wrapping_add(2);
         if is_idr {
@@ -338,5 +340,20 @@ fn primary_pic_type(is_idr: bool) -> vk::native::StdVideoH264PictureType {
         vk::native::StdVideoH264PictureType_STD_VIDEO_H264_PICTURE_TYPE_IDR
     } else {
         vk::native::StdVideoH264PictureType_STD_VIDEO_H264_PICTURE_TYPE_P
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_num_wraps_at_16_bits() {
+        let mut counters = H264EncodingCounters {
+            frame_num: u16::MAX,
+            ..Default::default()
+        };
+        H264Codec::advance_counters(&mut counters, false);
+        assert_eq!(counters.frame_num, 0);
     }
 }
