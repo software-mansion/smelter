@@ -342,7 +342,9 @@ impl VkH264SequenceParameterSet {
             bit_depth_luma_minus8: 0,
             bit_depth_chroma_minus8: 0,
             log2_max_frame_num_minus4: log2_max_frame_num - 4,
-            pic_order_cnt_type: vk::native::StdVideoH264PocType_STD_VIDEO_H264_POC_TYPE_0,
+            // Pictures are output in the order they are encoded, so frame_num says it all. With type 0
+            // OpenH264's decoder holds a picture back until the next one if the count rises by 2.
+            pic_order_cnt_type: vk::native::StdVideoH264PocType_STD_VIDEO_H264_POC_TYPE_2,
             offset_for_non_ref_pic: 0, // only for pic_order_cnt_type 1
             offset_for_top_to_bottom_field: 0, // only for pic_order_cnt_type 1
             log2_max_pic_order_cnt_lsb_minus4: 4, // only for pic_order_cnt_type 0
